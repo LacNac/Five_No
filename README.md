@@ -1,3 +1,4 @@
+
 # Checklist Sẵn Sàng Giáo Án
 
 Web app MVP giúp giáo viên rà soát nhanh việc chuẩn bị trước giờ lên lớp. Ứng dụng chỉ hỗ trợ tự kiểm tra, không đánh giá thay chuyên môn giáo viên; dữ liệu mẫu và checklist được xử lý ngay trong trình duyệt, không có backend hay đăng nhập.
