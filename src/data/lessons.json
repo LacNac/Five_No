@@ -1,0 +1,112 @@
+[
+  {
+    "id": "toan-6-phan-so-bang-nhau",
+    "title": "Phân số bằng nhau",
+    "subject": "Toán",
+    "grade": 6,
+    "duration": 45,
+    "description": "Nhận biết và vận dụng tính chất cơ bản của phân số.",
+    "outline": [
+      {
+        "title": "Mục tiêu bài học",
+        "items": [
+          "Nhận biết hai phân số bằng nhau qua hình vẽ và phép tính.",
+          "Nêu được tính chất cơ bản của phân số bằng ví dụ.",
+          "Vận dụng tính chất để tìm phân số bằng một phân số cho trước."
+        ]
+      },
+      {
+        "title": "Nội dung trọng tâm",
+        "items": [
+          "Khái niệm hai phân số bằng nhau.",
+          "Nhân hoặc chia cả tử số và mẫu số cho cùng một số khác 0.",
+          "Tạo các phân số tương đương và giải thích cách làm."
+        ]
+      },
+      {
+        "title": "Tiến trình dạy học",
+        "activities": [
+          { "title": "Khởi động", "duration": 5, "description": "Quan sát hình chia phần bằng nhau và nêu nhận xét." },
+          { "title": "Hình thành kiến thức", "duration": 12, "description": "So sánh các phân số qua hình ảnh, rút ra tính chất cơ bản." },
+          { "title": "Luyện tập", "duration": 18, "description": "Làm bài cá nhân và trao đổi cách tìm phân số tương đương." },
+          { "title": "Vận dụng, củng cố", "duration": 10, "description": "Giải bài toán ngắn và nhắc lại nội dung trọng tâm." }
+        ]
+      },
+      {
+        "title": "Kiểm tra, đánh giá",
+        "items": [
+          "Quan sát phần trình bày và trao đổi trong hoạt động nhóm.",
+          "Kiểm tra kết quả bài tập tìm phân số tương đương.",
+          "Đặt câu hỏi ngắn để học sinh giải thích tính chất đã dùng."
+        ]
+      },
+      {
+        "title": "Sản phẩm học tập",
+        "items": [
+          "Câu trả lời nhận xét từ hình minh họa.",
+          "Bài tập tìm và giải thích các phân số bằng nhau."
+        ]
+      }
+    ],
+    "materials": [
+      { "name": "Bảng phụ ghi ví dụ", "type": "Thiết bị dạy học", "status": "available" },
+      { "name": "Phiếu bài tập nhóm", "type": "Học liệu in", "status": "available" },
+      { "name": "Thước kẻ", "type": "Dụng cụ học tập", "status": "available" }
+    ]
+  },
+  {
+    "id": "ngu-van-8-chieu-dong-song",
+    "title": "Trong lòng mẹ",
+    "subject": "Ngữ văn",
+    "grade": 8,
+    "duration": 50,
+    "description": "Tìm hiểu tình mẫu tử và diễn biến tâm trạng nhân vật bé Hồng.",
+    "outline": [
+      {
+        "title": "Mục tiêu bài học",
+        "items": [
+          "Nhận biết một số nét chính về tác giả và văn bản qua phần giới thiệu.",
+          "Theo dõi diễn biến tâm trạng của bé Hồng trong đoạn trích.",
+          "Nêu cảm nhận về tình mẫu tử được thể hiện trong văn bản."
+        ]
+      },
+      {
+        "title": "Nội dung trọng tâm",
+        "items": [
+          "Hoàn cảnh và tâm trạng của bé Hồng trước khi gặp mẹ.",
+          "Diễn biến cảm xúc trong cuộc gặp gỡ và khi ở trong lòng mẹ.",
+          "Tình mẫu tử và một số nét kể chuyện, miêu tả tâm lý nhân vật."
+        ]
+      },
+      {
+        "title": "Tiến trình dạy học",
+        "activities": [
+          { "title": "Khởi động", "duration": 5, "description": "Gợi chủ đề tình cảm gia đình và kết nối với văn bản." },
+          { "title": "Đọc hiểu văn bản", "duration": 20, "description": "Đọc trích đoạn, xác định nhân vật, hoàn cảnh và chi tiết đáng chú ý." },
+          { "title": "Phân tích nhân vật", "duration": 15, "description": "Trao đổi về diễn biến tâm trạng bé Hồng và tình cảm dành cho mẹ." },
+          { "title": "Luyện tập, vận dụng", "duration": 10, "description": "Trình bày cảm nhận ngắn, liên hệ ý nghĩa của tình thân." }
+        ]
+      },
+      {
+        "title": "Kiểm tra, đánh giá",
+        "items": [
+          "Theo dõi ý kiến và dẫn chứng học sinh nêu khi thảo luận.",
+          "Đánh giá câu trả lời về diễn biến tâm trạng nhân vật.",
+          "Nhận xét phần trình bày cảm nhận sau khi đọc."
+        ]
+      },
+      {
+        "title": "Sản phẩm học tập",
+        "items": [
+          "Ghi chú chi tiết thể hiện tâm trạng của bé Hồng.",
+          "Ý kiến thảo luận hoặc đoạn cảm nhận ngắn về tình mẫu tử."
+        ]
+      }
+    ],
+    "materials": [
+      { "name": "Văn bản trích đoạn", "type": "Tài liệu đọc", "status": "available" },
+      { "name": "Phiếu câu hỏi thảo luận", "type": "Học liệu in", "status": "missing" },
+      { "name": "Tranh minh họa bối cảnh", "type": "Hình ảnh", "status": "missing" }
+    ]
+  }
+]
