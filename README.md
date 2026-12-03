@@ -21,7 +21,7 @@ Web app MVP giúp giáo viên rà soát nhanh việc chuẩn bị trước giờ
 ## Các bước xây dựng
 
 1. **Khung và dữ liệu mẫu:** `src/data/lessons.json` có hai giáo án giả lập: Toán lớp 6 (45 phút, học liệu sẵn có) và Ngữ văn lớp 8 (50 phút, có học liệu chưa có trong dữ liệu mẫu).
-2. **Chức năng:** Tổng quan là một trang riêng, hiển thị danh sách hai giáo án mẫu đã gửi rà soát; nút **Xem tài liệu** mở danh sách học liệu, **Tải thêm file** thêm tệp vào đúng giáo án. Tại trang rà soát có thể xem các đề mục và nội dung tóm lược (mục tiêu, nội dung trọng tâm, tiến trình, đánh giá, sản phẩm), thêm tài liệu từ thiết bị và tick từng học liệu sau khi đã chuẩn bị.
+2. **Chức năng:** Tổng quan hiển thị các giáo án đã gửi rà soát; nút **Tải giáo án lên** tạo một giáo án mới từ tệp DOCX/PDF (tối đa 10MB), còn **Tải thêm file** đính kèm học liệu cho giáo án đã có. **Xem tài liệu** mở danh sách học liệu. Tại trang rà soát có thể xem các đề mục mẫu, thêm học liệu từ thiết bị và tick từng học liệu sau khi đã chuẩn bị.
 3. **Giao diện:** Bố cục responsive cho máy tính và điện thoại; trạng thái học liệu dùng cả màu sắc, biểu tượng và nhãn chữ.
 
 ## Chạy trên máy
@@ -73,3 +73,7 @@ Không cần biến môi trường hay cấu hình backend. Dữ liệu có sẵ
 ## Thêm tài liệu từ thiết bị
 
 Nút **Thêm tài liệu** nhận nhiều tệp PDF, Word, PowerPoint và ảnh. Thông tin tên/loại tệp được lưu riêng theo giáo án trong `localStorage`; nội dung tệp được lưu trong IndexedDB của trình duyệt dưới cơ sở dữ liệu `checklist-hoc-lieu-local-files-v1`. Tệp không được tải lên máy chủ. Xóa dữ liệu trang web trong trình duyệt sẽ xóa các tệp và trạng thái đã lưu.
+
+## Tải giáo án mới lên
+
+Từ trang Tổng quan, nút **Tải giáo án lên** mở biểu mẫu nhận một tệp `.docx` hoặc `.pdf` có dung lượng tối đa 10MB. Môn học, lớp và tên bài là thông tin bắt buộc; tên bài được gợi ý từ tên tệp và có thể sửa. Thông tin giáo án được lưu trong `localStorage` dưới key `checklist-giao-an-da-tai-len-v1`; tệp gốc được lưu cục bộ trong IndexedDB `checklist-hoc-lieu-local-files-v1`. Không có dữ liệu nào được gửi lên máy chủ. Nút **Tải thêm file** trên một giáo án vẫn chỉ đính kèm học liệu vào giáo án đó.
