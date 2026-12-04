@@ -13,7 +13,7 @@ function groupActivities(activities) {
   return [...groups.entries()].map(([period, items]) => ({ period, items }));
 }
 
-export default function TeachingTimeEstimate({ estimate, plannedMinutes, periods = 1 }) {
+export default function TeachingTimeEstimate({ estimate, plannedMinutes, periods = 1, minutesPerPeriod = 45 }) {
   const activities = estimate?.activities || [];
   const planned = estimate?.plannedMinutes ?? plannedMinutes;
   const estimated = estimate?.totalEstimatedMinutes ?? 0;

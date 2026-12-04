@@ -21,6 +21,7 @@ import { sampleLessons } from './data/sampleLessons.ts';
 import LessonSwitcher from './components/LessonSwitcher.jsx';
 import MaterialChecklist from './components/MaterialChecklist.jsx';
 import TeachingTimeEstimate from './components/TeachingTimeEstimate.jsx';
+import ConfirmDeleteDialog from './components/ConfirmDeleteDialog.jsx';
 
 const STORAGE_KEY = 'checklist-hoc-lieu-da-chuan-bi-v1';
 const UPLOADS_STORAGE_KEY = 'checklist-hoc-lieu-tai-len-v1';
@@ -138,13 +139,30 @@ function readSavedUserLessons() {
         typeof lesson.subject === 'string' &&
         typeof lesson.grade === 'string' &&
         typeof lesson.title === 'string' &&
-        Number.isFinite(lesson.duration) &&
-        lesson.duration > 0 &&
+        (Number.isFinite(lesson.duration) && lesson.duration > 0 ||
+          Number.isFinite(lesson.plannedMinutes) && lesson.plannedMinutes > 0) &&
         typeof lesson.fileId === 'string' &&
         typeof lesson.fileName === 'string' &&
         Number.isFinite(lesson.fileSize) &&
         typeof lesson.note === 'string',
-    );
+    ).map((lesson) => {
+      const plannedMinutes = Number.isFinite(lesson.plannedMinutes)
+        ? lesson.plannedMinutes
+        : lesson.duration;
+      const periods = Number.isInteger(lesson.periods) && lesson.periods >= 1
+        ? lesson.periods
+        : 1;
+      const minutesPerPeriod = Number.isInteger(lesson.minutesPerPeriod) && lesson.minutesPerPeriod >= 1
+        ? lesson.minutesPerPeriod
+        : (periods > 1 ? Math.round(plannedMinutes / periods) : plannedMinutes);
+      return {
+        ...lesson,
+        periods,
+        minutesPerPeriod,
+        duration: periods * minutesPerPeriod,
+        plannedMinutes: periods * minutesPerPeriod,
+      };
+    });
   } catch (error) {
     console.error('Không thể đọc danh sách giáo án đã tải lên:', error);
     return [];
@@ -172,7 +190,33 @@ function isMaterialAvailable(material) {
 }
 
 function getPlannedMinutes(lesson) {
+  const periods = getPeriodCount(lesson);
+  const minutesPerPeriod = getMinutesPerPeriod(lesson);
+  if (periods > 0 && minutesPerPeriod > 0) return periods * minutesPerPeriod;
   return lesson.plannedMinutes ?? lesson.duration ?? 0;
+}
+
+function getPeriodCount(lesson) {
+  return Number.isInteger(lesson?.periods) && lesson.periods >= 1
+    ? lesson.periods
+    : 1;
+}
+
+function getMinutesPerPeriod(lesson) {
+  if (Number.isInteger(lesson?.minutesPerPeriod) && lesson.minutesPerPeriod >= 1) {
+    return lesson.minutesPerPeriod;
+  }
+  const plannedMinutes = lesson?.plannedMinutes ?? lesson?.duration;
+  const periods = getPeriodCount(lesson);
+  if (!Number.isFinite(plannedMinutes) || plannedMinutes <= 0) return 0;
+  return periods > 1 ? Math.round(plannedMinutes / periods) : plannedMinutes;
+}
+
+function formatLessonPeriodInfo(lesson) {
+  const periods = getPeriodCount(lesson);
+  const minutesPerPeriod = getMinutesPerPeriod(lesson);
+  if (periods === 1) return `1 tiết · ${minutesPerPeriod} phút`;
+  return `${periods} tiết × ${minutesPerPeriod} phút`;
 }
 
 function persistLocalStorageUpdates(updates) {
@@ -291,9 +335,13 @@ function validateNewLessonForm(form, file) {
   if (!SUBJECT_OPTIONS.includes(form.subject)) errors.subject = 'Vui lòng chọn môn học.';
   if (!/^(?:[1-9]|1[0-2])$/.test(form.grade)) errors.grade = 'Vui lòng chọn lớp từ 1 đến 12.';
   if (!form.title.trim()) errors.title = 'Vui lòng nhập tên bài dạy.';
-  const duration = Number(form.duration);
-  if (!Number.isInteger(duration) || duration < 1) {
-    errors.duration = 'Thời lượng phải là số phút lớn hơn 0.';
+  const periods = Number(form.periods);
+  if (!/^\d+$/.test(String(form.periods)) || !Number.isInteger(periods) || periods < 1 || periods > 10) {
+    errors.periods = 'Số tiết phải từ 1 đến 10';
+  }
+  const minutesPerPeriod = Number(form.minutesPerPeriod);
+  if (!/^\d+$/.test(String(form.minutesPerPeriod)) || !Number.isInteger(minutesPerPeriod) || minutesPerPeriod < 1 || minutesPerPeriod > 120) {
+    errors.minutesPerPeriod = 'Thời lượng mỗi tiết phải từ 1 đến 120 phút';
   }
   return errors;
 }
@@ -317,6 +365,8 @@ export default function App() {
   const [metadataSaveError, setMetadataSaveError] = useState(false);
   const [uploadError, setUploadError] = useState('');
   const [lessonDeleteError, setLessonDeleteError] = useState('');
+  const [lessonPendingDeletion, setLessonPendingDeletion] = useState(null);
+  const [isDeletingLesson, setIsDeletingLesson] = useState(false);
   const [lessonSearchQuery, setLessonSearchQuery] = useState('');
   const [isUploading, setIsUploading] = useState(false);
   const [uploadTargetLessonId, setUploadTargetLessonId] = useState(null);
@@ -326,7 +376,8 @@ export default function App() {
     subject: '',
     grade: '',
     title: '',
-    duration: '45',
+    periods: '1',
+    minutesPerPeriod: '45',
     note: '',
   });
   const [newLessonErrors, setNewLessonErrors] = useState({});
@@ -336,6 +387,7 @@ export default function App() {
   const [toastMessage, setToastMessage] = useState('');
   const [documentError, setDocumentError] = useState('');
   const uploadInputRef = useRef(null);
+  const sentLessonsHeadingRef = useRef(null);
   const toastTimeoutRef = useRef(null);
   const documentObjectUrlsRef = useRef(new Set());
 
@@ -414,7 +466,7 @@ export default function App() {
   }, [activeLesson.id]);
 
   function openNewLessonModal() {
-    setNewLessonForm({ subject: '', grade: '', title: '', duration: '45', note: '' });
+    setNewLessonForm({ subject: '', grade: '', title: '', periods: '1', minutesPerPeriod: '45', note: '' });
     setNewLessonFile(null);
     setNewLessonErrors({});
     setNewLessonSubmitError('');
@@ -422,6 +474,9 @@ export default function App() {
   }
 
   function updateNewLessonForm(field, value) {
+    if (field === 'periods' || field === 'minutesPerPeriod') {
+      if (value !== '' && !/^\d+$/.test(value)) return;
+    }
     setNewLessonForm((current) => ({ ...current, [field]: value }));
     setNewLessonErrors((current) => ({ ...current, [field]: '' }));
     setNewLessonSubmitError('');
@@ -448,10 +503,10 @@ export default function App() {
     }));
   }
 
-  function showToast(message) {
+  function showToast(message, duration = 4000) {
     window.clearTimeout(toastTimeoutRef.current);
     setToastMessage(message);
-    toastTimeoutRef.current = window.setTimeout(() => setToastMessage(''), 4000);
+    toastTimeoutRef.current = window.setTimeout(() => setToastMessage(''), duration);
   }
 
   async function submitNewLesson(event) {
@@ -462,12 +517,17 @@ export default function App() {
 
     const lessonId = `uploaded-lesson-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
     const fileId = `lesson-file-${lessonId}`;
+    const periods = Number(newLessonForm.periods);
+    const minutesPerPeriod = Number(newLessonForm.minutesPerPeriod);
     const uploadedLesson = {
       id: lessonId,
       subject: newLessonForm.subject,
       grade: newLessonForm.grade,
       title: newLessonForm.title.trim(),
-      duration: Number(newLessonForm.duration),
+      periods,
+      minutesPerPeriod,
+      duration: periods * minutesPerPeriod,
+      plannedMinutes: periods * minutesPerPeriod,
       description: 'Tệp được lưu cục bộ trên thiết bị. Nội dung chưa được ứng dụng tự động phân tích.',
       outline: [],
       materials: [],
@@ -553,10 +613,8 @@ export default function App() {
   }
 
   async function deleteLesson(lesson) {
-    const confirmed = window.confirm(`Bạn có chắc muốn xóa giáo án "${lesson.title}" không?`);
-    if (!confirmed) return;
-
     setLessonDeleteError('');
+    setIsDeletingLesson(true);
     const nextUploadedLessons = uploadedLessons.filter((item) => item.id !== lesson.id);
     const nextDeletedSampleLessonIds = lesson.fileId
       ? deletedSampleLessonIds
@@ -596,11 +654,26 @@ export default function App() {
         ];
         setActiveLessonId(remainingLessons[0]?.id || EMPTY_LESSON.id);
       }
+      setLessonPendingDeletion(null);
+      showToast('Đã xóa giáo án', 3000);
     } catch (error) {
       restoreStorage?.();
       console.error('Không thể xóa giáo án:', error);
-      setLessonDeleteError('Không thể xóa giáo án khỏi thiết bị. Vui lòng thử lại.');
+      setLessonDeleteError('Không thể xóa, vui lòng thử lại.');
+    } finally {
+      setIsDeletingLesson(false);
     }
+  }
+
+  function requestLessonDeletion(lesson) {
+    setLessonDeleteError('');
+    setLessonPendingDeletion(lesson);
+  }
+
+  function cancelLessonDeletion() {
+    if (isDeletingLesson) return;
+    setLessonDeleteError('');
+    setLessonPendingDeletion(null);
   }
 
   function togglePreparedMaterial(index) {
@@ -732,6 +805,14 @@ export default function App() {
   const canSubmitNewLesson = Object.keys(
     validateNewLessonForm(newLessonForm, newLessonFile),
   ).length === 0;
+  const periodsPreview = Number.isInteger(Number(newLessonForm.periods)) ? Number(newLessonForm.periods) : 0;
+  const minutesPerPeriodPreview = Number.isInteger(Number(newLessonForm.minutesPerPeriod))
+    ? Number(newLessonForm.minutesPerPeriod)
+    : 0;
+  const plannedMinutesPreview =
+    periodsPreview >= 1 && minutesPerPeriodPreview >= 1
+      ? periodsPreview * minutesPerPeriodPreview
+      : 0;
   const isSampleLesson = sampleLessons.some((lesson) => lesson.id === activeLesson.id);
   return (
     <div className={`app-frame${activePage === 'overview' ? ' overview-mode' : ''}`}>
@@ -807,7 +888,7 @@ export default function App() {
                 <div className="sent-lessons-heading">
                   <div>
                     <span className="section-index">DANH SÁCH RÀ SOÁT</span>
-                    <h2>Các bài đã gửi rà soát</h2>
+                    <h2 ref={sentLessonsHeadingRef} tabIndex="-1">Các bài đã gửi rà soát</h2>
                     <p>Chọn một bài để xem học liệu và checklist chuẩn bị.</p>
                   </div>
                   <div className="sent-lessons-heading-actions">
@@ -836,7 +917,6 @@ export default function App() {
                     </button>
                   )}
                 </label>
-                {lessonDeleteError && <p className="upload-error" role="alert">{lessonDeleteError}</p>}
                 {allLessons.length === 0 ? (
                   <div className="sent-lessons-empty">
                     <BookOpen size={25} />
@@ -851,59 +931,67 @@ export default function App() {
                 ) : (
                   <div className="sent-lesson-list">
                     {filteredLessons.map((lesson) => {
-                    const lessonPreparations = preparationsByLesson[lesson.id] || [];
-                    const lessonMaterials = [
-                      ...(lesson.materials || []),
-                      ...(addedMaterialsByLesson[lesson.id] || []),
-                      ...(manualMaterialsByLesson[lesson.id] || []),
-                    ];
-                    const completed = lessonPreparations.filter(Boolean).length;
-                    const availableCount = lessonMaterials.filter(isMaterialAvailable).length;
-                    return (
-                      <article className="sent-lesson-row" key={lesson.id}>
-                        <span className="sent-lesson-icon"><BookOpen size={19} /></span>
-                        <span className="sent-lesson-copy">
-                          <span className="sent-lesson-subject">{lesson.subject} · Lớp {lesson.grade}</span>
-                          <strong>{lesson.title}</strong>
-                          <span className="sent-lesson-meta">
-                            <Clock3 size={13} /> {getPlannedMinutes(lesson)} phút
-                            <i>·</i>
-                            <PackageCheck size={13} /> {availableCount}/{lessonMaterials.length} mẫu có sẵn
-                            <i>·</i>
-                            <ClipboardCheck size={13} /> {completed}/{lessonMaterials.length} đã chuẩn bị
-                          </span>
-                        </span>
-                        <span className="sent-lesson-status">Đã gửi rà soát</span>
-                        <div className="sent-lesson-actions">
-                          <button
-                            type="button"
-                            className="sent-document-action"
-                            onClick={() => openLesson(lesson.id, 'materials')}
-                          >
-                            <Eye size={14} /> Xem tài liệu
-                          </button>
-                          <button
-                            type="button"
-                            className="sent-document-action"
-                            onClick={() => requestMaterialUpload(lesson.id)}
-                            disabled={isUploading}
-                          >
-                            <Upload size={14} />
-                            {isUploading && uploadTargetLessonId === lesson.id ? 'Đang lưu...' : 'Tải thêm file'}
-                          </button>
-                          <button
-                            type="button"
-                            className="delete-lesson-button"
-                            onClick={() => deleteLesson(lesson)}
-                            aria-label={`Xóa giáo án ${lesson.title}`}
-                            title="Xóa giáo án"
-                          >
-                            <Trash2 size={14} />
-                          </button>
-                        </div>
-                      </article>
-                    );
-                  })}
+                      const lessonPreparations = preparationsByLesson[lesson.id] || [];
+                      const lessonMaterials = [
+                        ...(lesson.materials || []),
+                        ...(addedMaterialsByLesson[lesson.id] || []),
+                        ...(manualMaterialsByLesson[lesson.id] || []),
+                      ];
+                      const completed = lessonPreparations.filter(Boolean).length;
+                      const availableCount = lessonMaterials.filter(isMaterialAvailable).length;
+                      return (
+                        <article className="sent-lesson-row" key={lesson.id}>
+                          <div className="sent-lesson-info">
+                            <span className="sent-lesson-icon"><BookOpen size={19} /></span>
+                            <span className="sent-lesson-copy">
+                              <span className="sent-lesson-subject">{lesson.subject} · Lớp {lesson.grade}</span>
+                              <strong title={lesson.title}>{lesson.title}</strong>
+                              <span className="sent-lesson-meta">
+                                <span className="sent-lesson-meta-item"><Clock3 size={13} /> {formatLessonPeriodInfo(lesson)}</span>
+                                <span className="sent-lesson-meta-item"><PackageCheck size={13} /> {availableCount}/{lessonMaterials.length} mẫu có sẵn</span>
+                                <span className="sent-lesson-meta-item"><ClipboardCheck size={13} /> {completed}/{lessonMaterials.length} đã chuẩn bị</span>
+                              </span>
+                            </span>
+                          </div>
+                          <div className="sent-lesson-actions">
+                            <span className="sent-lesson-status">Đã gửi rà soát</span>
+                            <div className="sent-lesson-button-row">
+                              <button
+                                type="button"
+                                className="sent-document-action"
+                                onClick={() => openLesson(lesson.id, 'materials')}
+                                aria-label="Xem tài liệu"
+                                title="Xem tài liệu"
+                              >
+                                <Eye size={18} /> <span className="sent-action-label">Xem tài liệu</span>
+                              </button>
+                              <button
+                                type="button"
+                                className="sent-document-action"
+                                onClick={() => requestMaterialUpload(lesson.id)}
+                                disabled={isUploading}
+                                aria-label="Tải thêm file"
+                                title="Tải thêm file"
+                              >
+                                <Upload size={18} />
+                                <span className="sent-action-label">
+                                  {isUploading && uploadTargetLessonId === lesson.id ? 'Đang lưu...' : 'Tải thêm file'}
+                                </span>
+                              </button>
+                              <button
+                                type="button"
+                                className="delete-lesson-button"
+                                onClick={() => requestLessonDeletion(lesson)}
+                                aria-label={`Xóa giáo án ${lesson.title}`}
+                                title={`Xóa giáo án ${lesson.title}`}
+                              >
+                                <Trash2 size={20} />
+                              </button>
+                            </div>
+                          </div>
+                        </article>
+                      );
+                    })}
                   </div>
                 )}
                 {uploadError && <p className="upload-error" role="alert">{uploadError}</p>}
@@ -915,116 +1003,106 @@ export default function App() {
             </div>
           ) : (
             <>
-          <header className="page-heading">
-            <div className="page-title-wrap">
-              <h1>Rà soát giáo án</h1>
-              <p>Sẵn sàng cho tiết dạy với một vài bước kiểm tra nhanh.</p>
-            </div>
-            <span className="page-context">
-              <Circle size={7} fill="currentColor" />
-              {activeLesson.fileId ? 'Tệp tải lên · lưu cục bộ' : 'Chỉ đọc dữ liệu mẫu'}
-            </span>
-          </header>
+              <header className="page-heading">
+                <div className="page-title-wrap">
+                  <h1>Rà soát giáo án</h1>
+                  <p>Sẵn sàng cho tiết dạy với một vài bước kiểm tra nhanh.</p>
+                </div>
+                <span className="page-context">
+                  <Circle size={7} fill="currentColor" />
+                  {activeLesson.fileId ? 'Tệp tải lên · lưu cục bộ' : 'Chỉ đọc dữ liệu mẫu'}
+                </span>
+              </header>
 
-          <section className="overview-card">
-            <div className="overview-card-top">
-              <span className="section-index">THÔNG TIN BÀI ĐANG XEM</span>
-              <div className="overview-card-tools">
-                {isSampleLesson && (
-                  <LessonSwitcher
-                    lessons={sampleLessons.filter((lesson) => !deletedSampleIds.has(lesson.id))}
-                    activeLessonId={activeLesson.id}
-                    onChange={setActiveLessonId}
-                  />
-                )}
-                <span className="sample-chip">{activeLesson.fileId ? 'Giáo án tải lên' : 'Bài mẫu'}</span>
-              </div>
-            </div>
-            <div className="overview-body">
-              <div className="overview-copy">
-                <h2>{activeLesson.title}</h2>
-                <p>{activeLesson.description}</p>
-                {activeLesson.fileId && (
-                  <div className="uploaded-lesson-file">
-                    <FileText size={14} />
-                    <span><strong>{activeLesson.fileName}</strong><small>{formatFileSize(activeLesson.fileSize)}</small></span>
-                    <button
-                      type="button"
-                      className="sent-document-action review-document-action"
-                      onClick={openSubmittedDocument}
-                    >
-                      <Eye size={14} /> Xem tài liệu đã gửi
-                    </button>
+              <section className="overview-card">
+                <div className="overview-body">
+                  <div className="overview-copy">
+                    <h2>{activeLesson.title}</h2>
+                    <p>{activeLesson.description}</p>
+                    {activeLesson.fileId && (
+                      <div className="uploaded-lesson-file">
+                        <FileText size={14} />
+                        <span><strong>{activeLesson.fileName}</strong><small>{formatFileSize(activeLesson.fileSize)}</small></span>
+                        <button
+                          type="button"
+                          className="sent-document-action review-document-action"
+                          onClick={openSubmittedDocument}
+                        >
+                          <Eye size={14} /> Xem tài liệu đã gửi
+                        </button>
+                      </div>
+                    )}
+                    {activeLesson.documentUrl && (
+                      <div className="uploaded-lesson-file">
+                        <FileText size={14} />
+                        <span><strong>Tài liệu gốc đã gửi</strong><small>PDF · lưu trong ứng dụng</small></span>
+                        <button
+                          type="button"
+                          className="sent-document-action review-document-action"
+                          onClick={openSubmittedDocument}
+                        >
+                          <Eye size={14} /> Xem tài liệu đã gửi
+                        </button>
+                      </div>
+                    )}
+                    {documentError && <p className="document-open-error" role="alert">{documentError}</p>}
+                    {activeLesson.note && (
+                      <p className="reviewer-note"><strong>Ghi chú cho người rà soát:</strong> {activeLesson.note}</p>
+                    )}
+                    <div className="lesson-facts">
+                      <span>{activeLesson.subject}</span>
+                      <i>·</i>
+                      <span>Lớp {activeLesson.grade}</span>
+                      <i>·</i>
+                      <span>{activeLesson.periods > 1
+                        ? `${getPlannedMinutes(activeLesson)} phút · ${activeLesson.periods} tiết`
+                        : `${getPlannedMinutes(activeLesson)} phút · 1 tiết`}</span>
+                    </div>
                   </div>
-                )}
-                {activeLesson.documentUrl && (
-                  <div className="uploaded-lesson-file">
-                    <FileText size={14} />
-                    <span><strong>Tài liệu gốc đã gửi</strong><small>PDF · lưu trong ứng dụng</small></span>
-                    <button
-                      type="button"
-                      className="sent-document-action review-document-action"
-                      onClick={openSubmittedDocument}
-                    >
-                      <Eye size={14} /> Xem tài liệu đã gửi
-                    </button>
+                  <div className="overview-illustration" aria-hidden="true">
+                    <BookOpen size={43} strokeWidth={1.35} />
+                    <span />
                   </div>
-                )}
-                {documentError && <p className="document-open-error" role="alert">{documentError}</p>}
-                {activeLesson.note && (
-                  <p className="reviewer-note"><strong>Ghi chú cho người rà soát:</strong> {activeLesson.note}</p>
-                )}
-                <div className="lesson-facts">
-                  <span>{activeLesson.subject}</span>
-                  <i>·</i>
-                  <span>Lớp {activeLesson.grade}</span>
-                  <i>·</i>
-                  <span>Dự kiến {getPlannedMinutes(activeLesson)} phút</span>
+                </div>
+              </section>
+
+              <div className="summary-stats" aria-label="Tình trạng chuẩn bị giáo án">
+                <div className="stat-card stat-blue">
+                  <span><ClipboardCheck size={14} /> Học liệu trong checklist</span>
+                  <strong>{totalCount}</strong>
+                  <small>Tổng số mục cần chuẩn bị</small>
+                </div>
+                <div className={`stat-card ${checkedCount === totalCount ? 'stat-green' : 'stat-amber'}`}>
+                  <span><PackageCheck size={14} /> Học liệu đã chuẩn bị</span>
+                  <strong>{checkedCount}/{totalCount}</strong>
+                  <small>
+                    {materialsSummary.total === 0
+                      ? 'Chưa có học liệu'
+                      : `${materialsSummary.available} mẫu có sẵn · ${materialsSummary.total - materialsSummary.available} mẫu chưa có`}
+                  </small>
+                </div>
+                <div className="stat-card stat-violet">
+                  <span><Clock3 size={14} /> Thời lượng bài</span>
+                  <strong>
+                    {getPlannedMinutes(activeLesson)} phút
+                    {` · ${getPeriodCount(activeLesson)} tiết`}
+                  </strong>
+                  <small>{activeLesson.fileId ? 'Thời lượng do giảng viên nhập' : 'Thời lượng ghi trong dữ liệu mẫu'}</small>
                 </div>
               </div>
-              <div className="overview-illustration" aria-hidden="true">
-                <BookOpen size={43} strokeWidth={1.35} />
-                <span />
-              </div>
-            </div>
-          </section>
 
-          <div className="summary-stats" aria-label="Tình trạng chuẩn bị giáo án">
-            <div className="stat-card stat-blue">
-              <span><ClipboardCheck size={14} /> Học liệu trong checklist</span>
-              <strong>{totalCount}</strong>
-              <small>Tổng số mục cần chuẩn bị</small>
-            </div>
-            <div className={`stat-card ${checkedCount === totalCount ? 'stat-green' : 'stat-amber'}`}>
-              <span><PackageCheck size={14} /> Học liệu đã chuẩn bị</span>
-              <strong>{checkedCount}/{totalCount}</strong>
-              <small>
-                {materialsSummary.total === 0
-                  ? 'Chưa có học liệu'
-                  : `${materialsSummary.available} mẫu có sẵn · ${materialsSummary.total - materialsSummary.available} mẫu chưa có`}
-              </small>
-            </div>
-            <div className="stat-card stat-violet">
-              <span><Clock3 size={14} /> Thời lượng bài</span>
-              <strong>
-                {getPlannedMinutes(activeLesson)} phút
-                {activeLesson.periods > 1 && ` · ${activeLesson.periods} tiết`}
-              </strong>
-              <small>{activeLesson.fileId ? 'Thời lượng do giảng viên nhập' : 'Thời lượng ghi trong dữ liệu mẫu'}</small>
-            </div>
-          </div>
+              <TeachingTimeEstimate
+                key={activeLesson.id}
+                estimate={activeLesson.timeEstimate}
+                plannedMinutes={getPlannedMinutes(activeLesson)}
+                periods={activeLesson.periods || 1}
+                minutesPerPeriod={getMinutesPerPeriod(activeLesson)}
+              />
 
-          <TeachingTimeEstimate
-            key={activeLesson.id}
-            estimate={activeLesson.timeEstimate}
-            plannedMinutes={getPlannedMinutes(activeLesson)}
-            periods={activeLesson.periods || 1}
-          />
-
-          <footer className="main-disclaimer">
-            <Info size={14} />
-            <span>Công cụ hỗ trợ rà soát việc chuẩn bị; không tự chấm mức độ tuân thủ chương trình và không thay thế đánh giá chuyên môn của giáo viên.</span>
-          </footer>
+              <footer className="main-disclaimer">
+                <Info size={14} />
+                <span>Công cụ hỗ trợ rà soát việc chuẩn bị; không tự chấm mức độ tuân thủ chương trình và không thay thế đánh giá chuyên môn của giáo viên.</span>
+              </footer>
             </>
           )}
         </div>
@@ -1186,37 +1264,84 @@ export default function App() {
                   {newLessonErrors.grade && <span className="field-error" id="new-lesson-grade-error">{newLessonErrors.grade}</span>}
                 </div>
 
+              </div>
+
+              <div className="form-field new-lesson-title-field">
+                <label className="form-label" htmlFor="new-lesson-title">Tên bài dạy <span>*</span></label>
+                <input
+                  id="new-lesson-title"
+                  type="text"
+                  value={newLessonForm.title}
+                  onChange={(event) => updateNewLessonForm('title', event.target.value)}
+                  onBlur={() => validateNewLessonField('title')}
+                  placeholder="Ví dụ: Phân số bằng nhau"
+                  aria-invalid={Boolean(newLessonErrors.title)}
+                  aria-describedby={newLessonErrors.title ? 'new-lesson-title-error' : undefined}
+                />
+                {newLessonErrors.title && <span className="field-error" id="new-lesson-title-error">{newLessonErrors.title}</span>}
+              </div>
+
+              <div className="new-lesson-duration-grid">
                 <div className="form-field">
-                  <label className="form-label" htmlFor="new-lesson-title">Tên bài dạy <span>*</span></label>
+                  <label className="form-label" htmlFor="new-lesson-periods">Số tiết <span>*</span></label>
                   <input
-                    id="new-lesson-title"
-                    type="text"
-                    value={newLessonForm.title}
-                    onChange={(event) => updateNewLessonForm('title', event.target.value)}
-                    onBlur={() => validateNewLessonField('title')}
-                    placeholder="Ví dụ: Phân số bằng nhau"
-                    aria-invalid={Boolean(newLessonErrors.title)}
-                    aria-describedby={newLessonErrors.title ? 'new-lesson-title-error' : undefined}
+                    id="new-lesson-periods"
+                    type="number"
+                    inputMode="numeric"
+                    min="1"
+                    max="10"
+                    step="1"
+                    value={newLessonForm.periods}
+                    onChange={(event) => updateNewLessonForm('periods', event.target.value)}
+                    onBlur={() => {
+                      if (newLessonForm.periods === '') {
+                        setNewLessonForm((current) => ({ ...current, periods: '1' }));
+                        setNewLessonErrors((current) => ({ ...current, periods: '' }));
+                      } else {
+                        validateNewLessonField('periods');
+                      }
+                    }}
+                    placeholder="Ví dụ: 2"
+                    aria-invalid={Boolean(newLessonErrors.periods)}
+                    aria-describedby={newLessonErrors.periods ? 'new-lesson-periods-error' : undefined}
                   />
-                  {newLessonErrors.title && <span className="field-error" id="new-lesson-title-error">{newLessonErrors.title}</span>}
+                  {newLessonErrors.periods && <span className="field-error" id="new-lesson-periods-error">{newLessonErrors.periods}</span>}
                 </div>
 
                 <div className="form-field">
-                  <label className="form-label" htmlFor="new-lesson-duration">Thời lượng (phút)</label>
+                  <label className="form-label" htmlFor="new-lesson-minutes-per-period">Thời lượng mỗi tiết (phút) <span>*</span></label>
                   <input
-                    id="new-lesson-duration"
+                    id="new-lesson-minutes-per-period"
                     type="number"
+                    inputMode="numeric"
                     min="1"
+                    max="120"
                     step="1"
-                    value={newLessonForm.duration}
-                    onChange={(event) => updateNewLessonForm('duration', event.target.value)}
-                    onBlur={() => validateNewLessonField('duration')}
-                    aria-invalid={Boolean(newLessonErrors.duration)}
-                    aria-describedby={newLessonErrors.duration ? 'new-lesson-duration-error' : undefined}
+                    value={newLessonForm.minutesPerPeriod}
+                    onChange={(event) => updateNewLessonForm('minutesPerPeriod', event.target.value)}
+                    onBlur={() => {
+                      if (newLessonForm.minutesPerPeriod === '') {
+                        setNewLessonForm((current) => ({ ...current, minutesPerPeriod: '45' }));
+                        setNewLessonErrors((current) => ({ ...current, minutesPerPeriod: '' }));
+                      } else {
+                        validateNewLessonField('minutesPerPeriod');
+                      }
+                    }}
+                    placeholder="Ví dụ: 45"
+                    aria-invalid={Boolean(newLessonErrors.minutesPerPeriod)}
+                    aria-describedby={newLessonErrors.minutesPerPeriod ? 'new-lesson-minutes-per-period-error' : undefined}
                   />
-                  {newLessonErrors.duration && <span className="field-error" id="new-lesson-duration-error">{newLessonErrors.duration}</span>}
+                  <div className="duration-suggestions" aria-label="Gợi ý thời lượng mỗi tiết">
+                    <button type="button" onClick={() => updateNewLessonForm('minutesPerPeriod', '35')}>35 phút</button>
+                    <button type="button" onClick={() => updateNewLessonForm('minutesPerPeriod', '45')}>45 phút</button>
+                  </div>
+                  {newLessonErrors.minutesPerPeriod && <span className="field-error" id="new-lesson-minutes-per-period-error">{newLessonErrors.minutesPerPeriod}</span>}
                 </div>
               </div>
+
+              <p className="planned-duration-summary" aria-live="polite">
+                Tổng thời lượng: {plannedMinutesPreview} phút
+              </p>
 
               <div className="form-field">
                 <label className="form-label" htmlFor="new-lesson-note">Ghi chú cho người rà soát</label>
@@ -1260,6 +1385,16 @@ export default function App() {
           <span>{toastMessage}</span>
         </div>
       )}
+
+      <ConfirmDeleteDialog
+        open={Boolean(lessonPendingDeletion)}
+        itemName={lessonPendingDeletion?.title || ''}
+        onConfirm={() => lessonPendingDeletion && deleteLesson(lessonPendingDeletion)}
+        onCancel={cancelLessonDeletion}
+        loading={isDeletingLesson}
+        errorMessage={lessonDeleteError}
+        fallbackFocusRef={sentLessonsHeadingRef}
+      />
 
     </div>
   );
