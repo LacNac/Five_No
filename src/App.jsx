@@ -9,7 +9,6 @@ import {
   Eye,
   FileText,
   Info,
-  LayoutDashboard,
   PackageCheck,
   Search,
   Sparkles,
@@ -95,7 +94,6 @@ const EMPTY_LESSON = {
 };
 
 const navigation = [
-  { id: 'overview', label: 'Tổng quan', icon: LayoutDashboard },
   { id: 'lesson-picker', label: 'Giáo án của tôi', icon: BookOpen },
 ];
 
@@ -427,18 +425,15 @@ function formatFileSize(bytes) {
 
 function parseRouteFromLocation() {
   if (typeof window === 'undefined') {
-    return { page: 'overview', from: 'overview', lessonId: null };
+    return { page: 'lessons', from: 'lessons', lessonId: null };
   }
-  const { pathname, search } = window.location;
-  const params = new URLSearchParams(search);
-  const fromParam = params.get('from');
-  const from = fromParam === 'overview' ? 'overview' : 'lessons';
+  const { pathname } = window.location;
 
   const docMatch = pathname.match(/^\/lessons\/([^/]+)\/document\/?$/);
   if (docMatch) {
     return {
       page: 'document',
-      from,
+      from: 'lessons',
       lessonId: decodeURIComponent(docMatch[1]),
     };
   }
@@ -447,24 +442,19 @@ function parseRouteFromLocation() {
   if (match) {
     return {
       page: 'review',
-      from,
+      from: 'lessons',
       lessonId: decodeURIComponent(match[1]),
     };
   }
-  if (/^\/lessons\/?$/.test(pathname)) {
-    return { page: 'lessons', from: 'lessons', lessonId: null };
-  }
-  return { page: 'overview', from: 'overview', lessonId: null };
+  return { page: 'lessons', from: 'lessons', lessonId: null };
 }
 
-function buildReadinessPath(lessonId, from = 'lessons') {
-  const safeFrom = from === 'overview' ? 'overview' : 'lessons';
-  return `/lessons/${encodeURIComponent(lessonId)}/readiness?from=${safeFrom}`;
+function buildReadinessPath(lessonId) {
+  return `/lessons/${encodeURIComponent(lessonId)}/readiness`;
 }
 
-function buildDocumentPath(lessonId, from = 'lessons') {
-  const safeFrom = from === 'overview' ? 'overview' : 'lessons';
-  return `/lessons/${encodeURIComponent(lessonId)}/document?from=${safeFrom}`;
+function buildDocumentPath(lessonId) {
+  return `/lessons/${encodeURIComponent(lessonId)}/document`;
 }
 
 export default function App() {
@@ -819,54 +809,85 @@ export default function App() {
     return () => window.removeEventListener('popstate', handlePopState);
   }, []);
 
-  const activeSidebarId =
-    activePage === 'overview'
-      ? 'overview'
-      : activePage === 'lessons'
-        ? 'lesson-picker'
-        : lessonOrigin === 'overview'
-          ? 'overview'
-          : 'lesson-picker';
+  const activeSidebarId = 'lesson-picker';
 
-  function navigateToSection(sectionId) {
+  function navigateToSection() {
     setDocumentError('');
-    if (sectionId === 'overview') {
-      setActivePage('overview');
-      setLessonOrigin('overview');
-      if (window.location.pathname !== '/') {
-        window.history.pushState(null, '', '/');
-      }
-      return;
-    }
     setActivePage('lessons');
     setLessonOrigin('lessons');
-    if (window.location.pathname !== '/lessons') {
-      window.history.pushState(null, '', '/lessons');
+    if (window.location.pathname !== '/') {
+      window.history.pushState(null, '', '/');
     }
   }
 
-  function openLesson(lessonId, from = 'lessons') {
-    const safeFrom = from === 'overview' ? 'overview' : 'lessons';
+  function openLesson(lessonId) {
     setActiveLessonId(lessonId);
     setActivePage('review');
-    setLessonOrigin(safeFrom);
+    setLessonOrigin('lessons');
     setDocumentError('');
-    const targetUrl = buildReadinessPath(lessonId, safeFrom);
+    const targetUrl = buildReadinessPath(lessonId);
     if (`${window.location.pathname}${window.location.search}` !== targetUrl) {
       window.history.pushState(null, '', targetUrl);
     }
   }
 
-  function openLessonDocument(lessonId, from = 'lessons') {
-    const safeFrom = from === 'overview' ? 'overview' : 'lessons';
+  function openLessonDocument(lessonId) {
     setActiveLessonId(lessonId);
     setActivePage('document');
-    setLessonOrigin(safeFrom);
+    setLessonOrigin('lessons');
     setDocumentError('');
-    const targetUrl = buildDocumentPath(lessonId, safeFrom);
+    const targetUrl = buildDocumentPath(lessonId);
     if (`${window.location.pathname}${window.location.search}` !== targetUrl) {
       window.history.pushState(null, '', targetUrl);
     }
+  }
+
+  async function loadLessonDocumentFile(lessonId) {
+    const targetLesson = allLessons.find((l) => l.id === lessonId);
+    const storageKey = targetLesson?.fileId || lessonId;
+    const localFile = await getFileLocally(storageKey);
+    if (localFile) return localFile;
+
+    // Nếu là giáo án mẫu chưa có tệp thay thế trong IndexedDB -> tạo tệp mẫu từ dữ liệu giáo án
+    const sample = sampleLessons.find((s) => s.id === lessonId);
+    if (!sample) return null;
+
+    const lines = [
+      'KẾ HOẠCH BÀI DẠY (GIÁO ÁN MẪU)',
+      sample.title,
+      `Môn học: ${sample.subject} | Lớp: ${sample.grade} | Thời lượng: ${formatLessonPeriodInfo(sample)}`,
+      '',
+      sample.description ? `Tóm tắt: ${sample.description}` : '',
+      '',
+      'I. CÁC ĐỀ MỤC CHÍNH',
+      ...(sample.outline || []).map(
+        (sec, idx) => `${idx + 1}. ${sec.title}: ${sec.detail}`,
+      ),
+      '',
+      'II. THIẾT BỊ DẠY HỌC VÀ HỌC LIỆU',
+      ...(sample.materials || []).map(
+        (mat, idx) =>
+          `${idx + 1}. ${mat.name} (${mat.type}) — ${mat.available ? 'Có sẵn trong mẫu' : 'Chưa có sẵn'}`,
+      ),
+      ...(sample.studentMaterials?.length
+        ? [`Học sinh chuẩn bị: ${sample.studentMaterials.join(', ')}`]
+        : []),
+      '',
+      'III. TIẾN TRÌNH DẠY HỌC',
+      ...(sample.timeEstimate?.activities || []).map(
+        (act) =>
+          `- Tiết ${act.period || 1} · ${act.name} (${act.minutes} phút): ${act.description}`,
+      ),
+      sample.timeEstimate
+        ? `Tổng thời lượng: ${sample.timeEstimate.totalEstimatedMinutes}/${sample.timeEstimate.plannedMinutes} phút`
+        : '',
+      sample.timeEstimate?.note ? `Ghi chú: ${sample.timeEstimate.note}` : '',
+    ].filter((line) => line !== undefined);
+
+    const content = lines.join('\n');
+    return new File([content], `${sample.id}.txt`, {
+      type: 'text/plain;charset=utf-8',
+    });
   }
 
   async function handleReplaceLessonFile(lessonId, newFile) {
@@ -1242,15 +1263,15 @@ export default function App() {
       ? periodsPreview * minutesPerPeriodPreview
       : 0;
   const isSampleLesson = sampleLessons.some((lesson) => lesson.id === activeLesson.id);
-  const isListPage = activePage === 'overview' || activePage === 'lessons';
+  const isListPage = activePage === 'lessons';
 
   const breadcrumbItems =
-    activePage === 'overview' || activePage === 'lessons'
+    activePage === 'lessons'
       ? [
           {
             label: 'Không gian cá nhân',
             href: '/',
-            onClick: () => navigateToSection('overview'),
+            onClick: () => navigateToSection(),
           },
         ]
       : activePage === 'document'
@@ -1258,66 +1279,46 @@ export default function App() {
             {
               label: 'Không gian cá nhân',
               href: '/',
-              onClick: () => navigateToSection('overview'),
+              onClick: () => navigateToSection(),
             },
-            lessonOrigin === 'overview'
-              ? {
-                  label: 'Tổng quan',
-                  href: '/',
-                  onClick: () => navigateToSection('overview'),
-                }
-              : {
-                  label: 'Giáo án của tôi',
-                  href: '/lessons',
-                  onClick: () => navigateToSection('lesson-picker'),
-                },
+            {
+              label: 'Giáo án của tôi',
+              href: '/',
+              onClick: () => navigateToSection(),
+            },
             {
               label: activeLesson.title,
-              href: buildReadinessPath(activeLesson.id, lessonOrigin),
-              onClick: () => openLesson(activeLesson.id, lessonOrigin),
+              href: buildReadinessPath(activeLesson.id),
+              onClick: () => openLesson(activeLesson.id),
             },
           ]
         : [
             {
               label: 'Không gian cá nhân',
               href: '/',
-              onClick: () => navigateToSection('overview'),
+              onClick: () => navigateToSection(),
             },
-            lessonOrigin === 'overview'
-              ? {
-                  label: 'Tổng quan',
-                  href: '/',
-                  onClick: () => navigateToSection('overview'),
-                }
-              : {
-                  label: 'Giáo án của tôi',
-                  href: '/lessons',
-                  onClick: () => navigateToSection('lesson-picker'),
-                },
+            {
+              label: 'Giáo án của tôi',
+              href: '/',
+              onClick: () => navigateToSection(),
+            },
           ];
 
   const breadcrumbCurrentLabel =
-    activePage === 'overview'
-      ? 'Tổng quan'
-      : activePage === 'lessons'
-        ? 'Giáo án của tôi'
-        : activePage === 'document'
-          ? 'Tài liệu'
-          : activeLesson.title;
+    activePage === 'lessons'
+      ? 'Giáo án của tôi'
+      : activePage === 'document'
+        ? 'Tài liệu'
+        : activeLesson.title;
 
   const headerBackAction =
     activePage === 'review' || activePage === 'document'
-      ? lessonOrigin === 'overview'
-        ? {
-            label: 'Quay lại Tổng quan',
-            href: '/',
-            onClick: () => navigateToSection('overview'),
-          }
-        : {
-            label: 'Quay lại Giáo án của tôi',
-            href: '/lessons',
-            onClick: () => navigateToSection('lesson-picker'),
-          }
+      ? {
+          label: 'Quay lại Giáo án của tôi',
+          href: '/',
+          onClick: () => navigateToSection(),
+        }
       : null;
 
   return (
@@ -1329,7 +1330,7 @@ export default function App() {
           aria-label="lessonova - Checklist giáo án"
           onClick={(event) => {
             event.preventDefault();
-            navigateToSection('overview');
+            navigateToSection();
           }}
         >
           <span className="brand-mark">
@@ -1343,11 +1344,11 @@ export default function App() {
           {navigation.map(({ id, label, icon: Icon }) => (
             <a
               className={`nav-link${activeSidebarId === id ? ' active' : ''}`}
-              href={id === 'overview' ? '/' : '/lessons'}
+              href="/"
               key={id}
               onClick={(event) => {
                 event.preventDefault();
-                navigateToSection(id);
+                navigateToSection();
               }}
             >
               <Icon size={16} strokeWidth={1.8} />
@@ -1389,7 +1390,7 @@ export default function App() {
               <header className="page-heading overview-page-heading">
                 <div className="page-title-wrap">
                   <span className="section-index">KHÔNG GIAN CÁ NHÂN</span>
-                  <h1>{activePage === 'lessons' ? 'Giáo án của tôi' : 'Tổng quan'}</h1>
+                  <h1>Giáo án của tôi</h1>
                   <p>Xem các bài đã gửi rà soát và tiếp tục chuẩn bị cho tiết dạy.</p>
                 </div>
                 <span className="overview-total"><BookOpen size={15} /> {allLessons.length} bài đã gửi</span>
@@ -1451,8 +1452,7 @@ export default function App() {
                       ];
                       const completed = lessonPreparations.filter(Boolean).length;
                       const availableCount = lessonMaterials.filter(isMaterialAvailable).length;
-                      const rowOrigin = activePage === 'lessons' ? 'lessons' : 'overview';
-                      const docHref = buildDocumentPath(lesson.id, rowOrigin);
+                      const docHref = buildDocumentPath(lesson.id);
                       return (
                         <article className="sent-lesson-row" key={lesson.id}>
                           <a
@@ -1461,7 +1461,7 @@ export default function App() {
                             onClick={(event) => {
                               if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
                               event.preventDefault();
-                              openLessonDocument(lesson.id, rowOrigin);
+                              openLessonDocument(lesson.id);
                             }}
                           >
                             <span className="sent-lesson-icon"><BookOpen size={19} /></span>
@@ -1487,7 +1487,7 @@ export default function App() {
                                 onClick={(event) => {
                                   if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
                                   event.preventDefault();
-                                  openLessonDocument(lesson.id, rowOrigin);
+                                  openLessonDocument(lesson.id);
                                 }}
                                 aria-label="Xem tài liệu"
                                 title="Xem tài liệu"
@@ -1520,17 +1520,13 @@ export default function App() {
               </section>
             </div>
           ) : activePage === 'document' ? (
-            <LessonDocumentPage
+              <LessonDocumentPage
               lesson={activeLesson}
               origin={lessonOrigin}
-              onLoadFile={getFileLocally}
+              onLoadFile={() => loadLessonDocumentFile(activeLesson.id)}
               onReplaceFile={handleReplaceLessonFile}
-              onGoToReadiness={() => openLesson(activeLesson.id, lessonOrigin)}
-              onGoBack={() =>
-                navigateToSection(
-                  lessonOrigin === 'overview' ? 'overview' : 'lesson-picker',
-                )
-              }
+              onGoToReadiness={() => openLesson(activeLesson.id)}
+              onGoBack={() => navigateToSection()}
             />
           ) : (
             <>

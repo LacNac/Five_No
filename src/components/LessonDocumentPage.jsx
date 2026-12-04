@@ -62,8 +62,7 @@ export default function LessonDocumentPage({
     setBlobUrl('');
 
     try {
-      const storageKey = lesson.fileId || lesson.id;
-      const loaded = await onLoadFile(storageKey);
+      const loaded = await onLoadFile(lesson.fileId || lesson.id);
       if (cancelled) return;
       if (!loaded) {
         setNotFound(true);
