@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   BookOpen,
   Check,
@@ -9,19 +9,24 @@ import {
   Clock3,
   Eye,
   FileText,
-  FolderOpen,
   Info,
   LayoutDashboard,
   PackageCheck,
-  PackageX,
+  Search,
+  Trash2,
   Upload,
   X,
 } from 'lucide-react';
-import lessons from './data/lessons.json';
+import { sampleLessons } from './data/sampleLessons.ts';
+import LessonSwitcher from './components/LessonSwitcher.jsx';
+import MaterialChecklist from './components/MaterialChecklist.jsx';
+import TeachingTimeEstimate from './components/TeachingTimeEstimate.jsx';
 
 const STORAGE_KEY = 'checklist-hoc-lieu-da-chuan-bi-v1';
 const UPLOADS_STORAGE_KEY = 'checklist-hoc-lieu-tai-len-v1';
+const MANUAL_MATERIALS_STORAGE_KEY = 'checklist-hoc-lieu-them-thu-cong-v1';
 const USER_LESSONS_STORAGE_KEY = 'checklist-giao-an-da-tai-len-v1';
+const DELETED_SAMPLE_LESSONS_STORAGE_KEY = 'checklist-giao-an-mau-da-xoa-v1';
 const MATERIAL_DATABASE = 'checklist-hoc-lieu-local-files-v1';
 const MAX_LESSON_FILE_SIZE = 10 * 1024 * 1024;
 const SUBJECT_OPTIONS = [
@@ -41,6 +46,7 @@ const EMPTY_LESSON = {
   grade: '',
   title: 'Chưa có giáo án',
   duration: 45,
+  plannedMinutes: 45,
   description: '',
   materials: [],
   outline: [],
@@ -49,8 +55,6 @@ const EMPTY_LESSON = {
 const navigation = [
   { id: 'overview', label: 'Tổng quan', icon: LayoutDashboard },
   { id: 'lesson-picker', label: 'Giáo án của tôi', icon: BookOpen },
-  { id: 'materials', label: 'Học liệu', icon: FolderOpen },
-  { id: 'checklist', label: 'Checklist học liệu', icon: ClipboardCheck },
 ];
 
 function readSavedPreparations() {
@@ -95,6 +99,32 @@ function readSavedUploads() {
   }
 }
 
+function readSavedManualMaterials() {
+  try {
+    const saved = window.localStorage.getItem(MANUAL_MATERIALS_STORAGE_KEY);
+    if (!saved) return {};
+    const parsed = JSON.parse(saved);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
+    return Object.fromEntries(
+      Object.entries(parsed)
+        .filter(([lessonId, materials]) => typeof lessonId === 'string' && Array.isArray(materials))
+        .map(([lessonId, materials]) => [
+          lessonId,
+          materials.filter(
+            (material) =>
+              material &&
+              typeof material.id === 'string' &&
+              typeof material.name === 'string' &&
+              typeof material.type === 'string',
+          ),
+        ]),
+    );
+  } catch (error) {
+    console.error('Không thể đọc danh sách học liệu thêm thủ công:', error);
+    return {};
+  }
+}
+
 function readSavedUserLessons() {
   try {
     const saved = window.localStorage.getItem(USER_LESSONS_STORAGE_KEY);
@@ -121,6 +151,56 @@ function readSavedUserLessons() {
   }
 }
 
+function readDeletedSampleLessonIds() {
+  try {
+    const saved = window.localStorage.getItem(DELETED_SAMPLE_LESSONS_STORAGE_KEY);
+    if (!saved) return [];
+    const parsed = JSON.parse(saved);
+    if (!Array.isArray(parsed)) return [];
+    const sampleIds = new Set(sampleLessons.map((lesson) => lesson.id));
+    return parsed.filter((lessonId) => typeof lessonId === 'string' && sampleIds.has(lessonId));
+  } catch (error) {
+    console.error('Không thể đọc danh sách giáo án mẫu đã xóa:', error);
+    return [];
+  }
+}
+
+function isMaterialAvailable(material) {
+  return typeof material.available === 'boolean'
+    ? material.available
+    : material.status === 'available';
+}
+
+function getPlannedMinutes(lesson) {
+  return lesson.plannedMinutes ?? lesson.duration ?? 0;
+}
+
+function persistLocalStorageUpdates(updates) {
+  const previousValues = new Map(
+    updates.map(([key]) => [key, window.localStorage.getItem(key)]),
+  );
+  const restorePreviousValues = () => {
+    previousValues.forEach((value, key) => {
+      try {
+        if (value === null) window.localStorage.removeItem(key);
+        else window.localStorage.setItem(key, value);
+      } catch (rollbackError) {
+        console.error('Không thể khôi phục dữ liệu cục bộ sau lỗi lưu:', rollbackError);
+      }
+    });
+  };
+  try {
+    updates.forEach(([key, value]) => {
+      if (value === null) window.localStorage.removeItem(key);
+      else window.localStorage.setItem(key, value);
+    });
+  } catch (error) {
+    restorePreviousValues();
+    throw error;
+  }
+  return restorePreviousValues;
+}
+
 function openMaterialDatabase() {
   return new Promise((resolve, reject) => {
     if (!window.indexedDB) {
@@ -136,6 +216,22 @@ function openMaterialDatabase() {
     };
     request.onsuccess = () => resolve(request.result);
     request.onerror = () => reject(request.error || new Error('Không mở được kho lưu tệp.'));
+  });
+}
+
+async function getFileLocally(fileId) {
+  const database = await openMaterialDatabase();
+  return new Promise((resolve, reject) => {
+    const transaction = database.transaction('files', 'readonly');
+    const request = transaction.objectStore('files').get(fileId);
+    request.onsuccess = () => {
+      database.close();
+      resolve(request.result || null);
+    };
+    request.onerror = () => {
+      database.close();
+      reject(request.error || new Error('Không đọc được tệp đã lưu.'));
+    };
   });
 }
 
@@ -209,15 +305,19 @@ function formatFileSize(bytes) {
 }
 
 export default function App() {
-  const [activeLessonId, setActiveLessonId] = useState(lessons[0]?.id || EMPTY_LESSON.id);
+  const [activeLessonId, setActiveLessonId] = useState(sampleLessons[0]?.id || EMPTY_LESSON.id);
   const [activePage, setActivePage] = useState('overview');
   const [activeSection, setActiveSection] = useState('overview');
   const [uploadedLessons, setUploadedLessons] = useState(readSavedUserLessons);
+  const [deletedSampleLessonIds, setDeletedSampleLessonIds] = useState(readDeletedSampleLessonIds);
   const [preparationsByLesson, setPreparationsByLesson] = useState(readSavedPreparations);
   const [addedMaterialsByLesson, setAddedMaterialsByLesson] = useState(readSavedUploads);
+  const [manualMaterialsByLesson, setManualMaterialsByLesson] = useState(readSavedManualMaterials);
   const [saveError, setSaveError] = useState(false);
   const [metadataSaveError, setMetadataSaveError] = useState(false);
   const [uploadError, setUploadError] = useState('');
+  const [lessonDeleteError, setLessonDeleteError] = useState('');
+  const [lessonSearchQuery, setLessonSearchQuery] = useState('');
   const [isUploading, setIsUploading] = useState(false);
   const [uploadTargetLessonId, setUploadTargetLessonId] = useState(null);
   const [isNewLessonModalOpen, setIsNewLessonModalOpen] = useState(false);
@@ -234,24 +334,31 @@ export default function App() {
   const [isSubmittingNewLesson, setIsSubmittingNewLesson] = useState(false);
   const [isLessonFileDragging, setIsLessonFileDragging] = useState(false);
   const [toastMessage, setToastMessage] = useState('');
+  const [documentError, setDocumentError] = useState('');
   const uploadInputRef = useRef(null);
   const toastTimeoutRef = useRef(null);
+  const documentObjectUrlsRef = useRef(new Set());
 
-  const allLessons = [...uploadedLessons, ...lessons];
+  const deletedSampleIds = new Set(deletedSampleLessonIds);
+  const allLessons = [
+    ...uploadedLessons,
+    ...sampleLessons.filter((lesson) => !deletedSampleIds.has(lesson.id)),
+  ];
+  const filteredLessons = allLessons.filter((lesson) =>
+    lesson.title.toLocaleLowerCase('vi').includes(lessonSearchQuery.trim().toLocaleLowerCase('vi')),
+  );
   const activeLesson = allLessons.find((lesson) => lesson.id === activeLessonId) || allLessons[0] || EMPTY_LESSON;
   const addedMaterials = addedMaterialsByLesson[activeLesson.id] || [];
-  const allMaterials = [...activeLesson.materials, ...addedMaterials];
+  const manualMaterials = manualMaterialsByLesson[activeLesson.id] || [];
+  const allMaterials = [...activeLesson.materials, ...addedMaterials, ...manualMaterials];
   const preparedItems = preparationsByLesson[activeLesson.id] || [];
-  const checkedCount = preparedItems.filter(Boolean).length;
   const totalCount = allMaterials.length;
+  const checkedCount = preparedItems.slice(0, totalCount).filter(Boolean).length;
   const progress = totalCount ? Math.round((checkedCount / totalCount) * 100) : 0;
-
-  const materialsSummary = useMemo(() => {
-    const available = activeLesson.materials.filter(
-      (material) => material.status === 'available',
-    ).length;
-    return { available, missing: activeLesson.materials.length - available };
-  }, [activeLesson]);
+  const materialsSummary = {
+    available: allMaterials.filter(isMaterialAvailable).length,
+    total: allMaterials.length,
+  };
 
   useEffect(() => {
     try {
@@ -265,13 +372,16 @@ export default function App() {
 
   useEffect(() => {
     try {
-      window.localStorage.setItem(UPLOADS_STORAGE_KEY, JSON.stringify(addedMaterialsByLesson));
+      persistLocalStorageUpdates([
+        [UPLOADS_STORAGE_KEY, JSON.stringify(addedMaterialsByLesson)],
+        [MANUAL_MATERIALS_STORAGE_KEY, JSON.stringify(manualMaterialsByLesson)],
+      ]);
       setMetadataSaveError(false);
     } catch (error) {
       console.error('Không thể lưu danh sách học liệu đã thêm:', error);
       setMetadataSaveError(true);
     }
-  }, [addedMaterialsByLesson]);
+  }, [addedMaterialsByLesson, manualMaterialsByLesson]);
 
   useEffect(() => {
     if (activePage !== 'review' || !['materials', 'checklist'].includes(activeSection)) {
@@ -292,9 +402,16 @@ export default function App() {
   }, [isNewLessonModalOpen, isSubmittingNewLesson]);
 
   useEffect(
-    () => () => window.clearTimeout(toastTimeoutRef.current),
+    () => () => {
+      window.clearTimeout(toastTimeoutRef.current);
+      documentObjectUrlsRef.current.forEach((url) => URL.revokeObjectURL(url));
+    },
     [],
   );
+
+  useEffect(() => {
+    setDocumentError('');
+  }, [activeLesson.id]);
 
   function openNewLessonModal() {
     setNewLessonForm({ subject: '', grade: '', title: '', duration: '45', note: '' });
@@ -400,6 +517,90 @@ export default function App() {
     setActiveLessonId(lessonId);
     setActivePage('review');
     setActiveSection(sectionId);
+    setDocumentError('');
+  }
+
+  async function openSubmittedDocument() {
+    setDocumentError('');
+    if (activeLesson.documentUrl) {
+      const documentTab = window.open(activeLesson.documentUrl, '_blank');
+      if (!documentTab) setDocumentError('Trình duyệt đã chặn cửa sổ xem tài liệu. Hãy cho phép mở cửa sổ bật lên rồi thử lại.');
+      else documentTab.opener = null;
+      return;
+    }
+
+    if (!activeLesson.fileId) return;
+    const documentTab = window.open('', '_blank');
+    if (!documentTab) {
+      setDocumentError('Trình duyệt đã chặn cửa sổ xem tài liệu. Hãy cho phép mở cửa sổ bật lên rồi thử lại.');
+      return;
+    }
+    documentTab.opener = null;
+    documentTab.document.title = activeLesson.fileName || 'Tài liệu giáo án';
+    documentTab.document.body.textContent = 'Đang mở tài liệu...';
+
+    try {
+      const file = await getFileLocally(activeLesson.fileId);
+      if (!file) throw new Error('Không tìm thấy tệp giáo án đã lưu trên thiết bị.');
+      const url = URL.createObjectURL(file);
+      documentObjectUrlsRef.current.add(url);
+      if (!documentTab.closed) documentTab.location.replace(url);
+    } catch (error) {
+      console.error('Không thể mở tài liệu giáo án:', error);
+      documentTab.close();
+      setDocumentError('Không mở được tài liệu đã gửi trên thiết bị này. Vui lòng kiểm tra bộ nhớ trình duyệt.');
+    }
+  }
+
+  async function deleteLesson(lesson) {
+    const confirmed = window.confirm(`Bạn có chắc muốn xóa giáo án "${lesson.title}" không?`);
+    if (!confirmed) return;
+
+    setLessonDeleteError('');
+    const nextUploadedLessons = uploadedLessons.filter((item) => item.id !== lesson.id);
+    const nextDeletedSampleLessonIds = lesson.fileId
+      ? deletedSampleLessonIds
+      : [...new Set([...deletedSampleLessonIds, lesson.id])];
+    const nextPreparations = { ...preparationsByLesson };
+    const nextAddedMaterials = { ...addedMaterialsByLesson };
+    const nextManualMaterials = { ...manualMaterialsByLesson };
+    const materialsToDelete = addedMaterialsByLesson[lesson.id] || [];
+    delete nextPreparations[lesson.id];
+    delete nextAddedMaterials[lesson.id];
+    delete nextManualMaterials[lesson.id];
+    const filesToDelete = [
+      ...(lesson.fileId ? [lesson.fileId] : []),
+      ...materialsToDelete.map((material) => material.id),
+    ];
+    const storageUpdates = [
+      [USER_LESSONS_STORAGE_KEY, JSON.stringify(nextUploadedLessons)],
+      [DELETED_SAMPLE_LESSONS_STORAGE_KEY, JSON.stringify(nextDeletedSampleLessonIds)],
+      [STORAGE_KEY, JSON.stringify(nextPreparations)],
+      [UPLOADS_STORAGE_KEY, JSON.stringify(nextAddedMaterials)],
+      [MANUAL_MATERIALS_STORAGE_KEY, JSON.stringify(nextManualMaterials)],
+    ];
+
+    let restoreStorage;
+    try {
+      restoreStorage = persistLocalStorageUpdates(storageUpdates);
+      if (filesToDelete.length) await removeFilesLocally(filesToDelete);
+      setUploadedLessons(nextUploadedLessons);
+      setDeletedSampleLessonIds(nextDeletedSampleLessonIds);
+      setPreparationsByLesson(nextPreparations);
+      setAddedMaterialsByLesson(nextAddedMaterials);
+      setManualMaterialsByLesson(nextManualMaterials);
+      if (activeLessonId === lesson.id) {
+        const remainingLessons = [
+          ...nextUploadedLessons,
+          ...sampleLessons.filter((item) => !nextDeletedSampleLessonIds.includes(item.id)),
+        ];
+        setActiveLessonId(remainingLessons[0]?.id || EMPTY_LESSON.id);
+      }
+    } catch (error) {
+      restoreStorage?.();
+      console.error('Không thể xóa giáo án:', error);
+      setLessonDeleteError('Không thể xóa giáo án khỏi thiết bị. Vui lòng thử lại.');
+    }
   }
 
   function togglePreparedMaterial(index) {
@@ -411,6 +612,53 @@ export default function App() {
           : Boolean(currentItems[itemIndex]),
       );
       return { ...current, [activeLesson.id]: nextItems };
+    });
+  }
+
+  function addManualMaterial({ name, type }) {
+    const material = {
+      id: `manual-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+      name,
+      type,
+      owner: 'teacher',
+      available: false,
+      checked: false,
+      source: 'manual',
+    };
+    setManualMaterialsByLesson((current) => ({
+      ...current,
+      [activeLesson.id]: [...(current[activeLesson.id] || []), material],
+    }));
+    setPreparationsByLesson((current) => {
+      const currentItems = current[activeLesson.id] || [];
+      const alignedItems = Array.from({ length: totalCount }, (_, index) =>
+        Boolean(currentItems[index]),
+      );
+      return {
+        ...current,
+        [activeLesson.id]: [...alignedItems, false],
+      };
+    });
+  }
+
+  function deleteManualMaterial(materialId) {
+    const materialIndex = allMaterials.findIndex(
+      (material) => material.id === materialId && material.source === 'manual',
+    );
+    if (materialIndex < 0) return;
+
+    setManualMaterialsByLesson((current) => ({
+      ...current,
+      [activeLesson.id]: (current[activeLesson.id] || []).filter(
+        (material) => material.id !== materialId,
+      ),
+    }));
+    setPreparationsByLesson((current) => {
+      const currentItems = current[activeLesson.id] || [];
+      const alignedItems = Array.from({ length: totalCount }, (_, index) =>
+        Boolean(currentItems[index]),
+      ).filter((_, index) => index !== materialIndex);
+      return { ...current, [activeLesson.id]: alignedItems };
     });
   }
 
@@ -429,6 +677,11 @@ export default function App() {
     }
 
     const lessonId = uploadTargetLessonId || activeLesson.id;
+    const targetLesson = allLessons.find((lesson) => lesson.id === lessonId) || EMPTY_LESSON;
+    const existingUploads = addedMaterialsByLesson[lessonId] || [];
+    const existingManualMaterials = manualMaterialsByLesson[lessonId] || [];
+    const insertionIndex = targetLesson.materials.length + existingUploads.length;
+    const currentMaterialCount = insertionIndex + existingManualMaterials.length;
     const newMaterials = files.map((file) => {
       const id = `upload-${Date.now()}-${Math.random().toString(36).slice(2)}`;
       const extension = file.name.includes('.')
@@ -455,10 +708,17 @@ export default function App() {
       setAddedMaterialsByLesson((current) => ({
         ...current,
         [lessonId]: [
-          ...(current[lessonId] || []),
+          ...existingUploads,
           ...newMaterials.map(({ metadata }) => metadata),
         ],
       }));
+      setPreparationsByLesson((current) => {
+        const alignedItems = Array.from({ length: currentMaterialCount }, (_, index) =>
+          Boolean(current[lessonId]?.[index]),
+        );
+        alignedItems.splice(insertionIndex, 0, ...newMaterials.map(() => false));
+        return { ...current, [lessonId]: alignedItems };
+      });
     } catch (error) {
       console.error('Không thể thêm học liệu:', error);
       setUploadError('Không thể lưu tệp trên thiết bị. Hãy thử lại hoặc chọn tệp nhỏ hơn.');
@@ -472,7 +732,7 @@ export default function App() {
   const canSubmitNewLesson = Object.keys(
     validateNewLessonForm(newLessonForm, newLessonFile),
   ).length === 0;
-
+  const isSampleLesson = sampleLessons.some((lesson) => lesson.id === activeLesson.id);
   return (
     <div className={`app-frame${activePage === 'overview' ? ' overview-mode' : ''}`}>
       <aside className="sidebar">
@@ -557,6 +817,26 @@ export default function App() {
                     <span className="lesson-total">{allLessons.length} bài</span>
                   </div>
                 </div>
+                <label className="lesson-search">
+                  <Search size={15} aria-hidden="true" />
+                  <input
+                    type="search"
+                    value={lessonSearchQuery}
+                    onChange={(event) => setLessonSearchQuery(event.target.value)}
+                    placeholder="Tìm theo tên giáo án"
+                    aria-label="Tìm theo tên giáo án"
+                  />
+                  {lessonSearchQuery && (
+                    <button
+                      type="button"
+                      onClick={() => setLessonSearchQuery('')}
+                      aria-label="Xóa nội dung tìm kiếm"
+                    >
+                      <X size={14} />
+                    </button>
+                  )}
+                </label>
+                {lessonDeleteError && <p className="upload-error" role="alert">{lessonDeleteError}</p>}
                 {allLessons.length === 0 ? (
                   <div className="sent-lessons-empty">
                     <BookOpen size={25} />
@@ -566,18 +846,19 @@ export default function App() {
                       <Upload size={15} /> Tải giáo án lên
                     </button>
                   </div>
+                ) : filteredLessons.length === 0 ? (
+                  <p className="lesson-search-empty">Không tìm thấy giáo án phù hợp.</p>
                 ) : (
                   <div className="sent-lesson-list">
-                    {allLessons.map((lesson) => {
+                    {filteredLessons.map((lesson) => {
                     const lessonPreparations = preparationsByLesson[lesson.id] || [];
                     const lessonMaterials = [
-                      ...lesson.materials,
+                      ...(lesson.materials || []),
                       ...(addedMaterialsByLesson[lesson.id] || []),
+                      ...(manualMaterialsByLesson[lesson.id] || []),
                     ];
                     const completed = lessonPreparations.filter(Boolean).length;
-                    const availableCount = lesson.materials.filter(
-                      (material) => material.status === 'available',
-                    ).length;
+                    const availableCount = lessonMaterials.filter(isMaterialAvailable).length;
                     return (
                       <article className="sent-lesson-row" key={lesson.id}>
                         <span className="sent-lesson-icon"><BookOpen size={19} /></span>
@@ -585,9 +866,9 @@ export default function App() {
                           <span className="sent-lesson-subject">{lesson.subject} · Lớp {lesson.grade}</span>
                           <strong>{lesson.title}</strong>
                           <span className="sent-lesson-meta">
-                            <Clock3 size={13} /> {lesson.duration} phút
+                            <Clock3 size={13} /> {getPlannedMinutes(lesson)} phút
                             <i>·</i>
-                            <PackageCheck size={13} /> {availableCount}/{lesson.materials.length} mẫu có sẵn
+                            <PackageCheck size={13} /> {availableCount}/{lessonMaterials.length} mẫu có sẵn
                             <i>·</i>
                             <ClipboardCheck size={13} /> {completed}/{lessonMaterials.length} đã chuẩn bị
                           </span>
@@ -609,6 +890,15 @@ export default function App() {
                           >
                             <Upload size={14} />
                             {isUploading && uploadTargetLessonId === lesson.id ? 'Đang lưu...' : 'Tải thêm file'}
+                          </button>
+                          <button
+                            type="button"
+                            className="delete-lesson-button"
+                            onClick={() => deleteLesson(lesson)}
+                            aria-label={`Xóa giáo án ${lesson.title}`}
+                            title="Xóa giáo án"
+                          >
+                            <Trash2 size={14} />
                           </button>
                         </div>
                       </article>
@@ -636,47 +926,19 @@ export default function App() {
             </span>
           </header>
 
-          <section className="selector-card" id="overview">
-            <div className="section-title-row">
-              <div>
-                <span className="section-index">TỔNG QUAN · BÀI ĐÃ GỬI RÀ SOÁT</span>
-                <h2>Danh sách giáo án</h2>
-              </div>
-              <span className="lesson-total">{allLessons.length} bài</span>
-            </div>
-            <div className="lesson-options">
-              {allLessons.map((lesson) => {
-                const selected = lesson.id === activeLessonId;
-                const lessonMaterials = [
-                  ...lesson.materials,
-                  ...(addedMaterialsByLesson[lesson.id] || []),
-                ];
-                const completed = (preparationsByLesson[lesson.id] || []).filter(Boolean).length;
-                return (
-                  <button
-                    type="button"
-                    className={`lesson-option${selected ? ' selected' : ''}`}
-                    key={lesson.id}
-                    onClick={() => setActiveLessonId(lesson.id)}
-                    aria-pressed={selected}
-                  >
-                    <span className="option-icon"><BookOpen size={17} /></span>
-                    <span className="option-copy">
-                      <small>{lesson.subject} · Lớp {lesson.grade}</small>
-                      <strong>{lesson.title}</strong>
-                      <span className="option-meta"><Clock3 size={12} /> {lesson.duration} phút <i>·</i> {completed}/{lessonMaterials.length} học liệu</span>
-                    </span>
-                    {selected && <span className="option-selected"><Check size={12} /></span>}
-                  </button>
-                );
-              })}
-            </div>
-          </section>
-
-          <section className="overview-card" id="lesson-picker">
+          <section className="overview-card">
             <div className="overview-card-top">
               <span className="section-index">THÔNG TIN BÀI ĐANG XEM</span>
-              <span className="sample-chip">{activeLesson.fileId ? 'Giáo án tải lên' : 'Bài mẫu'}</span>
+              <div className="overview-card-tools">
+                {isSampleLesson && (
+                  <LessonSwitcher
+                    lessons={sampleLessons.filter((lesson) => !deletedSampleIds.has(lesson.id))}
+                    activeLessonId={activeLesson.id}
+                    onChange={setActiveLessonId}
+                  />
+                )}
+                <span className="sample-chip">{activeLesson.fileId ? 'Giáo án tải lên' : 'Bài mẫu'}</span>
+              </div>
             </div>
             <div className="overview-body">
               <div className="overview-copy">
@@ -686,8 +948,29 @@ export default function App() {
                   <div className="uploaded-lesson-file">
                     <FileText size={14} />
                     <span><strong>{activeLesson.fileName}</strong><small>{formatFileSize(activeLesson.fileSize)}</small></span>
+                    <button
+                      type="button"
+                      className="sent-document-action review-document-action"
+                      onClick={openSubmittedDocument}
+                    >
+                      <Eye size={14} /> Xem tài liệu đã gửi
+                    </button>
                   </div>
                 )}
+                {activeLesson.documentUrl && (
+                  <div className="uploaded-lesson-file">
+                    <FileText size={14} />
+                    <span><strong>Tài liệu gốc đã gửi</strong><small>PDF · lưu trong ứng dụng</small></span>
+                    <button
+                      type="button"
+                      className="sent-document-action review-document-action"
+                      onClick={openSubmittedDocument}
+                    >
+                      <Eye size={14} /> Xem tài liệu đã gửi
+                    </button>
+                  </div>
+                )}
+                {documentError && <p className="document-open-error" role="alert">{documentError}</p>}
                 {activeLesson.note && (
                   <p className="reviewer-note"><strong>Ghi chú cho người rà soát:</strong> {activeLesson.note}</p>
                 )}
@@ -696,7 +979,7 @@ export default function App() {
                   <i>·</i>
                   <span>Lớp {activeLesson.grade}</span>
                   <i>·</i>
-                  <span>Dự kiến {activeLesson.duration} phút</span>
+                  <span>Dự kiến {getPlannedMinutes(activeLesson)} phút</span>
                 </div>
               </div>
               <div className="overview-illustration" aria-hidden="true">
@@ -706,147 +989,37 @@ export default function App() {
             </div>
           </section>
 
-          <section className="lesson-abstract-card" aria-labelledby="lesson-summary-title">
-            <div className="lesson-abstract-heading">
-              <span className="abstract-icon"><BookOpen size={16} /></span>
-              <div>
-                <span className="section-index">
-                  {activeLesson.fileId ? 'TỆP TẢI LÊN · CHƯA PHÂN TÍCH TỰ ĐỘNG' : 'THÔNG TIN ĐỌC TỪ DỮ LIỆU MẪU'}
-                </span>
-                <h2 id="lesson-summary-title">Các đề mục và nội dung giáo án</h2>
-              </div>
-            </div>
-            <div className="lesson-outline-grid">
-              {activeLesson.outline.length ? activeLesson.outline.map((section, index) => (
-                <section
-                  className={`outline-section${section.activities ? ' outline-activities' : ''}`}
-                  key={section.title}
-                >
-                  <div className="outline-section-heading">
-                    <span className="outline-number">{String(index + 1).padStart(2, '0')}</span>
-                    <h3>{section.title}</h3>
-                    {section.activities && (
-                      <span className="outline-section-meta">
-                        {section.activities.length} hoạt động · {section.activities.reduce((total, activity) => total + activity.duration, 0)} phút
-                      </span>
-                    )}
-                  </div>
-                  {section.activities ? (
-                    <ol className="outline-activities-list">
-                      {section.activities.map((activity) => (
-                        <li className="outline-activity" key={activity.title}>
-                          <span className="activity-duration">{activity.duration}p</span>
-                          <span className="activity-copy">
-                            <strong>{activity.title}</strong>
-                            <small>{activity.description}</small>
-                          </span>
-                        </li>
-                      ))}
-                    </ol>
-                  ) : (
-                    <ul className="outline-items">
-                      {section.items.map((item) => <li key={item}>{item}</li>)}
-                    </ul>
-                  )}
-                </section>
-              )) : (
-                <div className="uploaded-outline-note">
-                  <Info size={15} />
-                  <span>Ứng dụng không tự động đọc hoặc phân tích nội dung tệp giáo án. Hãy mở tệp gốc để xem chi tiết.</span>
-                </div>
-              )}
-            </div>
-            <p className="outline-disclaimer">
-              <Info size={14} />
-              {activeLesson.fileId
-                ? 'Ứng dụng không tự động đọc hoặc phân tích nội dung tệp tải lên; giáo viên mở tệp gốc để xem chi tiết.'
-                : 'Nội dung được tóm lược từ giáo án mẫu để tiện rà soát; ứng dụng không tự động phân tích hoặc đánh giá toàn bộ giáo án.'}
-            </p>
-          </section>
-
           <div className="summary-stats" aria-label="Tình trạng chuẩn bị giáo án">
             <div className="stat-card stat-blue">
-              <span><ClipboardCheck size={14} /> Học liệu đã chuẩn bị</span>
-              <strong>{checkedCount}/{totalCount}</strong>
-              <small>Giảng viên tự xác nhận</small>
+              <span><ClipboardCheck size={14} /> Học liệu trong checklist</span>
+              <strong>{totalCount}</strong>
+              <small>Tổng số mục cần chuẩn bị</small>
             </div>
-            <div className={`stat-card ${materialsSummary.missing ? 'stat-amber' : 'stat-green'}`}>
-              <span><PackageCheck size={14} /> Học liệu có sẵn</span>
-              <strong>{materialsSummary.available}/{activeLesson.materials.length}</strong>
+            <div className={`stat-card ${checkedCount === totalCount ? 'stat-green' : 'stat-amber'}`}>
+              <span><PackageCheck size={14} /> Học liệu đã chuẩn bị</span>
+              <strong>{checkedCount}/{totalCount}</strong>
               <small>
-                {activeLesson.materials.length === 0
-                  ? 'Chưa có học liệu mẫu'
-                  : materialsSummary.missing
-                    ? `${materialsSummary.missing} mục chưa có trong dữ liệu mẫu`
-                    : 'Tất cả mục trong mẫu đã có'}
+                {materialsSummary.total === 0
+                  ? 'Chưa có học liệu'
+                  : `${materialsSummary.available} mẫu có sẵn · ${materialsSummary.total - materialsSummary.available} mẫu chưa có`}
               </small>
             </div>
             <div className="stat-card stat-violet">
               <span><Clock3 size={14} /> Thời lượng bài</span>
-              <strong>{activeLesson.duration} phút</strong>
+              <strong>
+                {getPlannedMinutes(activeLesson)} phút
+                {activeLesson.periods > 1 && ` · ${activeLesson.periods} tiết`}
+              </strong>
               <small>{activeLesson.fileId ? 'Thời lượng do giảng viên nhập' : 'Thời lượng ghi trong dữ liệu mẫu'}</small>
             </div>
           </div>
 
-          <section className="materials-card" id="materials">
-            <div className="materials-heading">
-              <div>
-                <span className="section-index">02&nbsp; HỌC LIỆU MẪU VÀ TÀI LIỆU ĐÃ THÊM</span>
-                <h2>Học liệu cần chuẩn bị</h2>
-              </div>
-              <div className="materials-heading-actions">
-                <span className="materials-count">{materialsSummary.available}/{activeLesson.materials.length} mẫu có sẵn</span>
-                <button
-                  type="button"
-                  className="upload-button"
-                  onClick={() => requestMaterialUpload(activeLesson.id)}
-                  disabled={isUploading}
-                >
-                  <Upload size={14} />
-                  {isUploading ? 'Đang lưu...' : 'Thêm tài liệu'}
-                </button>
-              </div>
-            </div>
-            <div className="materials-list">
-              {allMaterials.length === 0 && (
-                <p className="materials-empty">Chưa có học liệu mẫu cho giáo án tải lên. Có thể thêm tài liệu bằng nút phía trên.</p>
-              )}
-              {allMaterials.map((material) => {
-                const isAdded = material.source === 'device';
-                const available = material.status === 'available';
-                return (
-                  <div className="material-row" key={material.id || material.name}>
-                    <span className={`material-icon ${isAdded ? 'uploaded' : available ? 'available' : 'missing'}`}>
-                      {isAdded ? <FileText size={16} /> : available ? <PackageCheck size={16} /> : <PackageX size={16} />}
-                    </span>
-                    <span className="material-name">
-                      <strong>{material.name}</strong>
-                      <small>
-                        {material.type}{isAdded && material.size ? ` · ${formatFileSize(material.size)}` : ''}
-                      </small>
-                    </span>
-                    {isAdded ? (
-                      <span className="material-status uploaded"><FileText size={13} /> Đã thêm trên thiết bị</span>
-                    ) : (
-                      <span className={`material-status ${available ? 'available' : 'missing'}`}>
-                        {available ? <><CheckCircle2 size={13} /> Có sẵn</> : <><PackageX size={13} /> Chưa có trong dữ liệu mẫu</>}
-                      </span>
-                    )}
-                  </div>
-                );
-              })}
-            </div>
-            <p className="upload-privacy-note">
-              Tệp được lưu cục bộ trên thiết bị này, không tải lên máy chủ.
-            </p>
-            {uploadError && <p className="upload-error" role="alert">{uploadError}</p>}
-            {materialsSummary.missing > 0 && (
-              <div className="materials-notice">
-                <Info size={14} />
-                <span>{materialsSummary.missing} học liệu chưa được đánh dấu có sẵn trong dữ liệu mẫu.</span>
-              </div>
-            )}
-          </section>
+          <TeachingTimeEstimate
+            key={activeLesson.id}
+            estimate={activeLesson.timeEstimate}
+            plannedMinutes={getPlannedMinutes(activeLesson)}
+            periods={activeLesson.periods || 1}
+          />
 
           <footer className="main-disclaimer">
             <Info size={14} />
@@ -867,6 +1040,22 @@ export default function App() {
         onCancel={() => setUploadTargetLessonId(null)}
         aria-label="Chọn tài liệu từ thiết bị"
       />
+
+      {activePage === 'review' && (
+        <MaterialChecklist
+          lesson={activeLesson}
+          materials={allMaterials}
+          preparedItems={preparedItems}
+          checkedCount={checkedCount}
+          totalCount={totalCount}
+          progress={progress}
+          saveError={saveError}
+          metadataSaveError={metadataSaveError}
+          onToggleMaterial={togglePreparedMaterial}
+          onAddManualMaterial={addManualMaterial}
+          onDeleteManualMaterial={deleteManualMaterial}
+        />
+      )}
 
       {isNewLessonModalOpen && (
         <div
@@ -1072,101 +1261,6 @@ export default function App() {
         </div>
       )}
 
-      {activePage === 'review' && <aside className="review-rail" id="checklist">
-        <div className="rail-header">
-          <div>
-            <span className="rail-kicker">TRƯỚC GIỜ LÊN LỚP</span>
-            <h2>Checklist học liệu cần chuẩn bị</h2>
-          </div>
-          <span className="rail-readonly">Tự tick</span>
-        </div>
-
-        <section className="progress-card">
-          <div
-            className="progress-ring"
-            style={{ '--progress': `${progress}%` }}
-            role="progressbar"
-            aria-label="Tiến độ chuẩn bị học liệu"
-            aria-valuemin={0}
-            aria-valuemax={totalCount}
-            aria-valuenow={checkedCount}
-          >
-            <div className="progress-ring-inner">
-              <strong>{progress}%</strong>
-              <small>đã chuẩn bị</small>
-            </div>
-          </div>
-          <strong className="progress-count">{checkedCount}/{totalCount} học liệu đã chuẩn bị</strong>
-          <span className="progress-caption">Tick sau khi chuẩn bị xong · mục tiêu dưới 2 phút/bài</span>
-          <div className="progress-line"><span style={{ width: `${progress}%` }} /></div>
-        </section>
-
-        <section className="checklist-section">
-          <div className="checklist-section-heading">
-            <h3>Học liệu cần dùng</h3>
-            <span>{totalCount} học liệu</span>
-          </div>
-          <div className="checklist-items">
-            {allMaterials.map((material, index) => {
-              const checked = Boolean(preparedItems[index]);
-              const isAdded = material.source === 'device';
-              const availableInSample = material.status === 'available';
-              return (
-                <label className={`checklist-item preparation-item${checked ? ' checked' : ''}`} key={material.id || material.name}>
-                  <input
-                    type="checkbox"
-                    checked={checked}
-                    onChange={() => togglePreparedMaterial(index)}
-                    aria-label={`Đã chuẩn bị: ${material.name}`}
-                  />
-                  <span className="custom-checkbox" aria-hidden="true">
-                    {checked && <Check size={13} strokeWidth={3} />}
-                  </span>
-                  <span className="preparation-label">
-                    <strong>{material.name}</strong>
-                    <small>{material.type}{isAdded && material.size ? ` · ${formatFileSize(material.size)}` : ''}</small>
-                    <span className={`preparation-source-status ${isAdded ? 'uploaded' : availableInSample ? 'available' : 'missing'}`}>
-                      {isAdded
-                        ? <><FileText size={12} /> Tệp đã thêm trên thiết bị</>
-                        : availableInSample
-                          ? <><PackageCheck size={12} /> Mẫu: có sẵn</>
-                          : <><PackageX size={12} /> Mẫu: chưa có</>}
-                    </span>
-                  </span>
-                </label>
-              );
-            })}
-          </div>
-          <p className="checklist-footnote">
-            {totalCount === 0
-              ? 'Chưa có học liệu mẫu để checklist.'
-              : checkedCount === totalCount
-              ? 'Đã xác nhận đã chuẩn bị đủ học liệu cho bài này.'
-              : 'Tick sau khi giảng viên đã chuẩn bị xong từng học liệu.'}
-          </p>
-        </section>
-
-        {(saveError || metadataSaveError) && (
-          <p className="save-error" role="alert">
-            Không lưu được thay đổi trên thiết bị này. Vui lòng kiểm tra cài đặt trình duyệt.
-          </p>
-        )}
-
-        <div className="rail-note">
-          <Info size={15} />
-          <p>
-            <strong>Trạng thái do giảng viên xác nhận</strong>
-            {activeLesson.fileId
-              ? 'Tệp giáo án được lưu trên thiết bị; học liệu do giảng viên bổ sung và tự xác nhận chuẩn bị.'
-              : '“Mẫu: có/chưa có” là thông tin đọc từ dữ liệu mẫu; tick “đã chuẩn bị” được lưu riêng theo từng giáo án trên thiết bị.'}
-          </p>
-        </div>
-
-        <div className="rail-bottom">
-          <span className="rail-privacy-dot" />
-          Không cần tài khoản · Không gửi dữ liệu đi
-        </div>
-      </aside>}
     </div>
   );
 }

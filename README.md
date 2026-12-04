@@ -15,14 +15,21 @@ Web app MVP giúp giáo viên rà soát nhanh việc chuẩn bị trước giờ
     ├── App.jsx
     ├── index.css
     ├── main.jsx
-    └── data/
-        └── lessons.json
+    ├── components/
+    │   ├── LessonSwitcher.jsx
+    │   ├── MaterialChecklist.jsx
+    │   ├── OutlineSections.jsx
+    │   └── TeachingTimeEstimate.jsx
+    ├── data/
+    │   └── sampleLessons.ts
+    └── utils/
+        └── readLessonOutline.js
 ```
 
 ## Các bước xây dựng
 
-1. **Khung và dữ liệu mẫu:** `src/data/lessons.json` có hai giáo án giả lập: Toán lớp 6 (45 phút, học liệu sẵn có) và Ngữ văn lớp 8 (50 phút, có học liệu chưa có trong dữ liệu mẫu).
-2. **Chức năng:** Tổng quan hiển thị các giáo án đã gửi rà soát; nút **Tải giáo án lên** tạo một giáo án mới từ tệp DOCX/PDF (tối đa 10MB), còn **Tải thêm file** đính kèm học liệu cho giáo án đã có. **Xem tài liệu** mở danh sách học liệu. Tại trang rà soát có thể xem các đề mục mẫu, thêm học liệu từ thiết bị và tick từng học liệu sau khi đã chuẩn bị.
+1. **Khung và dữ liệu mẫu:** `src/data/sampleLessons.ts` có ba giáo án: Ngữ văn lớp 8 (45 phút dự kiến, 52 phút dự đoán), Toán lớp 5 (2 tiết, 70 phút) và Toán lớp 12 (4 tiết, 180 phút).
+2. **Chức năng:** Tổng quan là nơi duy nhất có danh sách giáo án; giáo viên có thể tìm theo tên, xóa bài hoặc dùng **Tải giáo án lên** để thêm tệp DOCX/PDF (tối đa 10MB). Trang rà soát có thể chuyển đổi ba giáo án mẫu, xem dự đoán thời gian theo từng tiết, thêm/xóa học liệu thủ công, tick checklist theo từng bài và mở lại tệp giáo án đã gửi. **Tải thêm file** vẫn đính kèm tệp vào giáo án hiện có.
 3. **Giao diện:** Bố cục responsive cho máy tính và điện thoại; trạng thái học liệu dùng cả màu sắc, biểu tượng và nhãn chữ.
 
 ## Chạy trên máy
@@ -60,7 +67,7 @@ Không cần biến môi trường hay cấu hình backend. Dữ liệu có sẵ
 
 ## Lưu checklist học liệu
 
-Ứng dụng lưu trạng thái giảng viên đã chuẩn bị học liệu trong `localStorage` dưới key `checklist-hoc-lieu-da-chuan-bi-v1`. Giá trị là object có mã giáo án làm key và mảng trạng thái theo thứ tự học liệu, ví dụ:
+Ứng dụng lưu trạng thái giảng viên đã chuẩn bị học liệu trong `localStorage` dưới key `checklist-hoc-lieu-da-chuan-bi-v1`. Giá trị là object có mã giáo án làm key và mảng trạng thái theo thứ tự học liệu. Các mục giáo viên thêm thủ công được lưu riêng theo mã giáo án dưới key `checklist-hoc-lieu-them-thu-cong-v1`.
 
 ```json
 {
@@ -73,8 +80,10 @@ Không cần biến môi trường hay cấu hình backend. Dữ liệu có sẵ
 
 ## Thêm tài liệu từ thiết bị
 
-Nút **Thêm tài liệu** nhận nhiều tệp PDF, Word, PowerPoint và ảnh. Thông tin tên/loại tệp được lưu riêng theo giáo án trong `localStorage`; nội dung tệp được lưu trong IndexedDB của trình duyệt dưới cơ sở dữ liệu `checklist-hoc-lieu-local-files-v1`. Tệp không được tải lên máy chủ. Xóa dữ liệu trang web trong trình duyệt sẽ xóa các tệp và trạng thái đã lưu.
+Nút **Tải thêm file** nhận nhiều tệp PDF, Word, PowerPoint và ảnh. Thông tin tên/loại tệp được lưu riêng theo giáo án trong `localStorage`; nội dung tệp được lưu trong IndexedDB của trình duyệt dưới cơ sở dữ liệu `checklist-hoc-lieu-local-files-v1`. Tệp không được tải lên máy chủ. Xóa dữ liệu trang web trong trình duyệt sẽ xóa các tệp và trạng thái đã lưu.
 
 ## Tải giáo án mới lên
 
 Từ trang Tổng quan, nút **Tải giáo án lên** mở biểu mẫu nhận một tệp `.docx` hoặc `.pdf` có dung lượng tối đa 10MB. Môn học, lớp và tên bài là thông tin bắt buộc; tên bài được gợi ý từ tên tệp và có thể sửa. Thông tin giáo án được lưu trong `localStorage` dưới key `checklist-giao-an-da-tai-len-v1`; tệp gốc được lưu cục bộ trong IndexedDB `checklist-hoc-lieu-local-files-v1`. Không có dữ liệu nào được gửi lên máy chủ. Nút **Tải thêm file** trên một giáo án vẫn chỉ đính kèm học liệu vào giáo án đó.
+
+Trong trang rà soát, số học liệu đã chuẩn bị được tính trực tiếp từ checklist; tình trạng “Mẫu: có/chưa có” vẫn phản ánh riêng dữ liệu mẫu. Giáo án Toán 12 mẫu có kèm tệp PDF gốc trong `public/documents/` để giáo viên mở lại bằng nút **Xem tài liệu đã gửi**. Với giáo án do giáo viên tải lên, nút này mở tệp được lưu cục bộ trong IndexedDB. Khi xóa một bài, metadata, checklist và tệp tải lên của bài đó được xóa cục bộ; giáo án mẫu bị ẩn khỏi danh sách trên thiết bị hiện tại.
