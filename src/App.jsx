@@ -545,7 +545,6 @@ export default function App() {
   const [newLessonSubmitError, setNewLessonSubmitError] = useState('');
   const [isSubmittingNewLesson, setIsSubmittingNewLesson] = useState(false);
   const [isLessonFileDragging, setIsLessonFileDragging] = useState(false);
-  const [useAiOnUpload, setUseAiOnUpload] = useState(true);
   const [isAnalyzingAi, setIsAnalyzingAi] = useState(false);
   const [toastMessage, setToastMessage] = useState('');
   const [documentError, setDocumentError] = useState('');
@@ -747,37 +746,31 @@ export default function App() {
     const fileId = `lesson-file-${lessonId}`;
     const periods = Number(newLessonForm.periods);
     const minutesPerPeriod = Number(newLessonForm.minutesPerPeriod);
-    const shouldUseAi = useAiOnUpload;
 
     setIsSubmittingNewLesson(true);
-    setIsAnalyzingAi(shouldUseAi);
+    setIsAnalyzingAi(true);
     setNewLessonSubmitError('');
 
     let aiResult = null;
-    if (shouldUseAi) {
-      try {
-        const extractedText = await extractTextFromLessonFile(newLessonFile);
-        aiResult = await analyzeLessonWithGemini({
-          model: 'gemini-3.5-flash-lite',
-          lessonMeta: {
-            subject: newLessonForm.subject,
-            grade: newLessonForm.grade,
-            title: newLessonForm.title.trim(),
-            periods,
-            minutesPerPeriod,
-            note: newLessonForm.note.trim(),
-          },
-          extractedText,
-        });
-      } catch (aiError) {
-        console.error('Lỗi phân tích giáo án bằng Gemini AI:', aiError);
-        setNewLessonSubmitError(
-          aiError?.message || 'Không thể phân tích giáo án bằng AI lúc này. Vui lòng thử lại hoặc bỏ chọn phân tích tự động.',
-        );
-        setIsSubmittingNewLesson(false);
-        setIsAnalyzingAi(false);
-        return;
-      }
+    try {
+      const extractedText = await extractTextFromLessonFile(newLessonFile);
+      aiResult = await analyzeLessonWithGemini({
+        model: 'gemini-3.5-flash-lite',
+        lessonMeta: {
+          subject: newLessonForm.subject,
+          grade: newLessonForm.grade,
+          title: newLessonForm.title.trim(),
+          periods,
+          minutesPerPeriod,
+          note: newLessonForm.note.trim(),
+        },
+        extractedText,
+      });
+    } catch (aiError) {
+      console.warn('Không thể phân tích tự động bằng AI, tiếp tục lưu giáo án cục bộ:', aiError);
+      aiResult = null;
+    } finally {
+      setIsAnalyzingAi(false);
     }
 
     const uploadedLesson = {
@@ -2444,26 +2437,6 @@ export default function App() {
                   onChange={(event) => updateNewLessonForm('note', event.target.value)}
                   placeholder="Thông tin giảng viên muốn lưu kèm giáo án"
                 />
-              </div>
-
-              <div className="ai-upload-box">
-                <div className="ai-upload-box-top">
-                  <label className="ai-upload-checkbox">
-                    <input
-                      type="checkbox"
-                      checked={useAiOnUpload}
-                      disabled={isSubmittingNewLesson}
-                      onChange={(event) => setUseAiOnUpload(event.target.checked)}
-                    />
-                    <span>
-                      <Sparkles size={14} style={{ display: 'inline', verticalAlign: '-2px', marginRight: 5, color: 'var(--brand-primary)' }} />
-                      <strong>Phân tích tự động bằng Gemini AI</strong>
-                    </span>
-                  </label>
-                </div>
-                <p className="ai-upload-box-hint">
-                  AI sẽ tự động tóm tắt mục tiêu, thời lượng và danh sách học liệu từ tệp giáo án.
-                </p>
               </div>
 
               {newLessonSubmitError && <p className="form-submit-error" role="alert">{newLessonSubmitError}</p>}
