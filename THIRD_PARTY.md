@@ -26,8 +26,6 @@ Tài liệu này liệt kê đầy đủ các công cụ, thư viện mã nguồ
 |---|---|---|---|
 | **Vercel** | Nền tảng Hosting & Serverless | Triển khai bản web demo (`https://five-no.vercel.app/`), cấu hình SPA rewrite (`vercel.json`) và chạy endpoint `/api/analyze-lesson` | https://vercel.com |
 | **Figma** | Công cụ thiết kế UI/UX | Thiết kế wireframe, mockup và hệ thống giao diện (UI/UX) cho ứng dụng Lessonova | https://www.figma.com |
-| **Canva** | Công cụ thiết kế | Thiết kế và căn chỉnh bộ slide trình bày dự án | https://www.canva.com |
-| **Gemini / ChatGPT** | Công cụ AI hỗ trợ | Hỗ trợ rà soát mô hình, cấu trúc nội dung trình bày (đội ngũ tự kiểm chứng 100%) | https://ai.google.dev |
 
 ## 4. Lưu trữ cục bộ & Dữ liệu mẫu
 
