@@ -192,7 +192,7 @@ export async function analyzeLessonWithGemini({
   const cleanKey = (personalKey || ENV_GEMINI_API_KEY).trim();
   if (!cleanKey) {
     throw new Error(
-      'Chưa cấu hình GEMINI_API_KEY trong Environment Variables (hoặc chưa nhập API Key cá nhân).',
+      'Hệ thống AI chưa được cấu hình biến môi trường trên máy chủ. Bạn có thể bỏ chọn phân tích tự động để tiếp tục gửi giáo án.',
     );
   }
 

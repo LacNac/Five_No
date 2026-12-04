@@ -28,12 +28,11 @@ import ConfirmDeleteDialog from './components/ConfirmDeleteDialog.jsx';
 import AppHeader from './components/AppHeader.jsx';
 import LessonDocumentPage from './components/LessonDocumentPage.jsx';
 import LessonHistoryPage from './components/LessonHistoryPage.jsx';
-import { AiSettingsModal } from './components/AiSettingsModal.jsx';
 import { matchesAllKeywords } from './utils/text.js';
 import { openMaterialInNewTab } from './utils/openMaterialTab.js';
 import { extractTextFromLessonFile } from './utils/extractDocumentText.js';
 import { isMaterialInLesson } from './utils/materialAvailability.js';
-import { ENV_GEMINI_API_KEY, analyzeLessonWithGemini } from './services/geminiClient.js';
+import { analyzeLessonWithGemini } from './services/geminiClient.js';
 import {
   getActivityLogs,
   getLessonVersions,
@@ -49,41 +48,9 @@ const MANUAL_MATERIALS_STORAGE_KEY = 'checklist-hoc-lieu-them-thu-cong-v1';
 const DELETED_MATERIALS_STORAGE_KEY = 'checklist-hoc-lieu-da-xoa-v1';
 const USER_LESSONS_STORAGE_KEY = 'checklist-giao-an-da-tai-len-v1';
 const DELETED_SAMPLE_LESSONS_STORAGE_KEY = 'checklist-giao-an-mau-da-xoa-v1';
-const GEMINI_CONFIG_STORAGE_KEY = 'lessonova-gemini-config-v1';
 const REVIEW_CONFIRMATION_STORAGE_KEY = 'lessonova-review-confirmations-v1';
 const LESSON_EDITS_STORAGE_KEY = 'lessonova_lesson_edits_v1';
 const MATERIAL_DATABASE = 'checklist-hoc-lieu-local-files-v1';
-
-const RETIRED_GEMINI_MODELS = new Set([
-  'gemini-1.5-flash',
-  'gemini-2.0-flash',
-  'gemini-2.5-flash',
-  'gemini-2.5-pro',
-]);
-
-function readSavedGeminiConfig() {
-  try {
-    const saved = window.localStorage.getItem(GEMINI_CONFIG_STORAGE_KEY);
-    if (saved) {
-      const parsed = JSON.parse(saved);
-      if (parsed && typeof parsed === 'object') {
-        const rawModel = typeof parsed.model === 'string' ? parsed.model.trim() : '';
-        const migratedModel =
-          !rawModel || RETIRED_GEMINI_MODELS.has(rawModel)
-            ? 'gemini-3.5-flash-lite'
-            : rawModel;
-        return {
-          provider: 'gemini',
-          apiKey: typeof parsed.apiKey === 'string' ? parsed.apiKey : '',
-          model: migratedModel,
-        };
-      }
-    }
-  } catch (error) {
-    console.error('Không thể đọc cấu hình Gemini AI:', error);
-  }
-  return { provider: 'gemini', apiKey: '', model: 'gemini-3.5-flash-lite' };
-}
 const MAX_LESSON_FILE_SIZE = 20 * 1024 * 1024;
 const SUBJECT_OPTIONS = [
   'Toán',
@@ -578,8 +545,6 @@ export default function App() {
   const [newLessonSubmitError, setNewLessonSubmitError] = useState('');
   const [isSubmittingNewLesson, setIsSubmittingNewLesson] = useState(false);
   const [isLessonFileDragging, setIsLessonFileDragging] = useState(false);
-  const [geminiConfig, setGeminiConfig] = useState(readSavedGeminiConfig);
-  const [isAiSettingsOpen, setIsAiSettingsOpen] = useState(false);
   const [useAiOnUpload, setUseAiOnUpload] = useState(true);
   const [isAnalyzingAi, setIsAnalyzingAi] = useState(false);
   const [toastMessage, setToastMessage] = useState('');
@@ -772,21 +737,6 @@ export default function App() {
     toastTimeoutRef.current = window.setTimeout(() => setToastMessage(''), duration);
   }
 
-  function handleSaveGeminiConfig(nextConfig) {
-    setGeminiConfig(nextConfig);
-    setUseAiOnUpload(Boolean(nextConfig?.apiKey?.trim()));
-    try {
-      window.localStorage.setItem(GEMINI_CONFIG_STORAGE_KEY, JSON.stringify(nextConfig));
-      showToast(
-        nextConfig?.apiKey?.trim()
-          ? 'Đã lưu Gemini API Key trên trình duyệt'
-          : 'Đã xóa Gemini API Key',
-      );
-    } catch (error) {
-      console.error('Không thể lưu cấu hình Gemini AI:', error);
-    }
-  }
-
   async function submitNewLesson(event) {
     event.preventDefault();
     const errors = validateNewLessonForm(newLessonForm, newLessonFile);
@@ -808,8 +758,7 @@ export default function App() {
       try {
         const extractedText = await extractTextFromLessonFile(newLessonFile);
         aiResult = await analyzeLessonWithGemini({
-          apiKey: geminiConfig.apiKey,
-          model: geminiConfig.model,
+          model: 'gemini-3.5-flash-lite',
           lessonMeta: {
             subject: newLessonForm.subject,
             grade: newLessonForm.grade,
@@ -823,7 +772,7 @@ export default function App() {
       } catch (aiError) {
         console.error('Lỗi phân tích giáo án bằng Gemini AI:', aiError);
         setNewLessonSubmitError(
-          aiError?.message || 'Không thể phân tích giáo án bằng Gemini AI. Kiểm tra lại API Key hoặc bỏ chọn phân tích AI.',
+          aiError?.message || 'Không thể phân tích giáo án bằng AI lúc này. Vui lòng thử lại hoặc bỏ chọn phân tích tự động.',
         );
         setIsSubmittingNewLesson(false);
         setIsAnalyzingAi(false);
@@ -1790,16 +1739,6 @@ export default function App() {
               <span>{label}</span>
             </a>
           ))}
-          <button
-            type="button"
-            className="nav-link nav-link-button"
-            onClick={() => setIsAiSettingsOpen(true)}
-          >
-            <Sparkles size={16} strokeWidth={1.8} />
-            <span>
-              {geminiConfig.apiKey || ENV_GEMINI_API_KEY ? 'Gemini AI (Đã gắn)' : 'Gemini AI'}
-            </span>
-          </button>
         </nav>
 
         <div className="sidebar-bottom">
@@ -2521,19 +2460,9 @@ export default function App() {
                       <strong>Phân tích tự động bằng Gemini AI</strong>
                     </span>
                   </label>
-                  <button
-                    type="button"
-                    className="ai-inline-config-btn"
-                    onClick={() => setIsAiSettingsOpen(true)}
-                    disabled={isSubmittingNewLesson}
-                  >
-                    {geminiConfig.apiKey ? 'Đổi API Key riêng' : 'Key riêng (tùy chọn)'}
-                  </button>
                 </div>
                 <p className="ai-upload-box-hint">
-                  {geminiConfig.apiKey
-                    ? `Đang dùng API Key cá nhân (${geminiConfig.model}). AI sẽ tự tóm tắt mục tiêu, thời lượng và học liệu.`
-                    : `Đang dùng model ${geminiConfig.model} qua biến môi trường hệ thống (hoặc nhập key cá nhân nếu muốn).`}
+                  AI sẽ tự động tóm tắt mục tiêu, thời lượng và danh sách học liệu từ tệp giáo án.
                 </p>
               </div>
 
@@ -2741,13 +2670,6 @@ export default function App() {
         onCancel={cancelMaterialDeletion}
         loading={isDeletingMaterial}
         errorMessage={materialDeleteError}
-      />
-
-      <AiSettingsModal
-        isOpen={isAiSettingsOpen}
-        onClose={() => setIsAiSettingsOpen(false)}
-        apiConfig={geminiConfig}
-        onSaveConfig={handleSaveGeminiConfig}
       />
 
     </div>
