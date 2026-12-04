@@ -13,6 +13,8 @@ import {
   X,
 } from 'lucide-react';
 import InlineDocumentViewer from './InlineDocumentViewer';
+import MaterialAvailabilityTag from './MaterialAvailabilityTag.jsx';
+import { isMaterialInLesson } from '../utils/materialAvailability.js';
 
 const ALLOWED_FILE_REGEX = /\.(pdf|doc|docx|ppt|pptx|png|jpg|jpeg)$/i;
 const IMAGE_FILE_REGEX = /\.(png|jpg|jpeg|gif|webp)$/i;
@@ -275,6 +277,7 @@ export default function MaterialChecklist({
             const isManual = material.source === 'manual';
             const isUploaded = material.source === 'device';
             const hasLocalFile = Boolean(isUploaded || material.hasLocalFile);
+            const inLesson = isMaterialInLesson(material);
             const isExpanded = hasLocalFile && expandedMaterialId === material.id;
             return (
               <div className="checklist-item-group" key={material.id || material.name}>
@@ -291,11 +294,14 @@ export default function MaterialChecklist({
                     </span>
                     <span className="preparation-label">
                       <strong>{material.name}</strong>
-                      <small>
-                        {material.type}
-                        {hasLocalFile && material.size
-                          ? ` · ${formatFileSize(material.size)}`
-                          : ''}
+                      <small className="preparation-meta-line">
+                        <span>
+                          {material.type}
+                          {hasLocalFile && material.size
+                            ? ` · ${formatFileSize(material.size)}`
+                            : ''}
+                        </span>
+                        {inLesson && <MaterialAvailabilityTag typeLabel={material.type} />}
                       </small>
                       {isManual && (
                         <span className="preparation-badges">

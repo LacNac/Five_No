@@ -1,3 +1,5 @@
+export const ENV_GEMINI_API_KEY = (import.meta.env.VITE_GEMINI_API_KEY || '').trim();
+
 const MAX_EXTRACTED_CHARS = 12000;
 
 const SYSTEM_INSTRUCTION = `Tóm tắt nhanh giáo án trong <giao_an>...</giao_an> thành JSON ngắn gọn theo schema.
@@ -73,8 +75,102 @@ const RESPONSE_SCHEMA = {
   required: ['description', 'outline', 'materials', 'activities', 'timeNote'],
 };
 
+function parseGeminiRawJson(rawText, plannedMinutes) {
+  const cleaned = String(rawText || '')
+    .replace(/^```json\s*/i, '')
+    .replace(/^```\s*/i, '')
+    .replace(/```$/i, '')
+    .trim();
+
+  const parsed = JSON.parse(cleaned);
+
+  const outline = Array.isArray(parsed.outline)
+    ? parsed.outline.map((sec, idx) => ({
+        id: `s${idx + 1}`,
+        title: String(sec.title || `Mục ${idx + 1}`),
+        status: sec.status === 'empty' ? 'empty' : 'present',
+        detail: String(sec.detail || ''),
+      }))
+    : [];
+
+  const materials = Array.isArray(parsed.materials)
+    ? parsed.materials.map((mat, idx) => ({
+        id: `ai-mat-${Date.now()}-${idx}`,
+        name: String(mat.name || `Học liệu ${idx + 1}`),
+        type: String(mat.type || 'Khác'),
+        owner: 'teacher',
+        available: Boolean(mat.available),
+        checked: false,
+        source: 'sample',
+      }))
+    : [];
+
+  const activities = Array.isArray(parsed.activities)
+    ? parsed.activities.map((act, idx) => ({
+        id: `ai-act-${idx + 1}`,
+        period: Math.max(1, Number(act.period) || 1),
+        name: String(act.name || `Hoạt động ${idx + 1}`),
+        minutes: Math.max(1, Math.round(Number(act.minutes) || 5)),
+        description: String(act.description || ''),
+      }))
+    : [];
+
+  const totalEstimatedMinutes = activities.reduce((sum, act) => sum + act.minutes, 0);
+  const diffMinutes = totalEstimatedMinutes - plannedMinutes;
+  const status = diffMinutes > 0 ? 'over' : diffMinutes < 0 ? 'under' : 'ok';
+
+  return {
+    description:
+      String(parsed.description || '').trim() ||
+      'Tóm tắt tự động bởi Gemini AI từ tệp giáo án của bạn.',
+    outline,
+    materials,
+    timeEstimate: {
+      totalEstimatedMinutes,
+      plannedMinutes,
+      diffMinutes,
+      status,
+      note: String(parsed.timeNote || '').trim(),
+      activities,
+    },
+  };
+}
+
+async function tryServerAnalyze({ model, lessonMeta, extractedText }) {
+  const controller = new AbortController();
+  const timeoutId = window.setTimeout(() => controller.abort(), 25000);
+  try {
+    const res = await fetch('/api/analyze-lesson', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ model, lessonMeta, extractedText }),
+      signal: controller.signal,
+    });
+    window.clearTimeout(timeoutId);
+    if (res.status === 404 || res.status === 501) {
+      return { fallback: true };
+    }
+    const payload = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      throw new Error(payload?.error || `Lỗi máy chủ AI (${res.status}).`);
+    }
+    if (!payload?.rawText) {
+      throw new Error('Gemini không trả về dữ liệu phân tích.');
+    }
+    return { fallback: false, rawText: payload.rawText };
+  } catch (error) {
+    window.clearTimeout(timeoutId);
+    if (error?.name === 'AbortError') {
+      throw new Error('Máy chủ AI phản hồi quá chậm (hết 25s). Vui lòng thử lại.');
+    }
+    throw error;
+  }
+}
+
 /**
- * Gọi trực tiếp Gemini API bằng API Key do người dùng tự cấu hình (BYOK).
+ * Gọi Gemini AI:
+ * 1) Ưu tiên endpoint /api/analyze-lesson (dùng GEMINI_API_KEY trong Vercel Environment Variables).
+ * 2) Dự phòng gọi trực tiếp bằng VITE_GEMINI_API_KEY hoặc API Key cá nhân người dùng nhập.
  */
 export async function analyzeLessonWithGemini({
   apiKey,
@@ -82,15 +178,25 @@ export async function analyzeLessonWithGemini({
   lessonMeta,
   extractedText,
 }) {
-  const cleanKey = (apiKey || '').trim();
-  if (!cleanKey) {
-    throw new Error('Vui lòng nhập Gemini API Key trước khi phân tích.');
-  }
-
   const plannedMinutes =
     Number(lessonMeta.periods || 1) * Number(lessonMeta.minutesPerPeriod || 45);
-  const compactedText = compactLessonText(extractedText);
+  const personalKey = (apiKey || '').trim();
 
+  if (!personalKey) {
+    const serverResult = await tryServerAnalyze({ model, lessonMeta, extractedText });
+    if (!serverResult.fallback && serverResult.rawText) {
+      return parseGeminiRawJson(serverResult.rawText, plannedMinutes);
+    }
+  }
+
+  const cleanKey = (personalKey || ENV_GEMINI_API_KEY).trim();
+  if (!cleanKey) {
+    throw new Error(
+      'Chưa cấu hình GEMINI_API_KEY trong Environment Variables (hoặc chưa nhập API Key cá nhân).',
+    );
+  }
+
+  const compactedText = compactLessonText(extractedText);
   const userContent = `Bài dạy: ${lessonMeta.title} (${lessonMeta.subject}, Lớp ${lessonMeta.grade})
 Thời lượng: ${lessonMeta.periods} tiết x ${lessonMeta.minutesPerPeriod} phút = ${plannedMinutes} phút
 Ghi chú: ${lessonMeta.note || 'Không có'}
@@ -103,15 +209,8 @@ ${compactedText || '(Không có văn bản trích xuất, hãy suy luận ngắn
   const candidateModels = [...new Set([targetModel, 'gemini-3.5-flash-lite', 'gemini-3.8-flash'])];
 
   const payload = JSON.stringify({
-    systemInstruction: {
-      parts: [{ text: SYSTEM_INSTRUCTION }],
-    },
-    contents: [
-      {
-        role: 'user',
-        parts: [{ text: userContent }],
-      },
-    ],
+    systemInstruction: { parts: [{ text: SYSTEM_INSTRUCTION }] },
+    contents: [{ role: 'user', parts: [{ text: userContent }] }],
     generationConfig: {
       temperature: 0.1,
       maxOutputTokens: 2048,
@@ -158,7 +257,6 @@ ${compactedText || '(Không có văn bản trích xuất, hãy suy luận ngắn
       lastErrDetail = '';
     }
 
-    // Nếu quá tải tạm thời (503) hoặc model cũ đã ngừng hỗ trợ (404) và còn model dự phòng -> thử model kế tiếp
     if ((response.status === 503 || response.status === 404) && i < candidateModels.length - 1) {
       await new Promise((resolve) => window.setTimeout(resolve, 500));
       continue;
@@ -190,66 +288,5 @@ ${compactedText || '(Không có văn bản trích xuất, hãy suy luận ngắn
     throw new Error('Gemini không trả về dữ liệu phân tích. Vui lòng thử lại.');
   }
 
-  const cleaned = rawText
-    .replace(/^```json\s*/i, '')
-    .replace(/^```\s*/i, '')
-    .replace(/```$/i, '')
-    .trim();
-
-  const parsed = JSON.parse(cleaned);
-
-  const outline = Array.isArray(parsed.outline)
-    ? parsed.outline.map((sec, idx) => ({
-        id: `s${idx + 1}`,
-        title: String(sec.title || `Mục ${idx + 1}`),
-        status: sec.status === 'empty' ? 'empty' : 'present',
-        detail: String(sec.detail || ''),
-      }))
-    : [];
-
-  const materials = Array.isArray(parsed.materials)
-    ? parsed.materials.map((mat, idx) => ({
-        id: `ai-mat-${Date.now()}-${idx}`,
-        name: String(mat.name || `Học liệu ${idx + 1}`),
-        type: String(mat.type || 'Khác'),
-        owner: 'teacher',
-        available: Boolean(mat.available),
-        checked: false,
-        source: 'sample',
-      }))
-    : [];
-
-  const activities = Array.isArray(parsed.activities)
-    ? parsed.activities.map((act, idx) => ({
-        id: `ai-act-${idx + 1}`,
-        period: Math.max(1, Number(act.period) || 1),
-        name: String(act.name || `Hoạt động ${idx + 1}`),
-        minutes: Math.max(1, Math.round(Number(act.minutes) || 5)),
-        description: String(act.description || ''),
-      }))
-    : [];
-
-  const totalEstimatedMinutes = activities.reduce(
-    (sum, act) => sum + act.minutes,
-    0,
-  );
-  const diffMinutes = totalEstimatedMinutes - plannedMinutes;
-  const status =
-    diffMinutes > 0 ? 'over' : diffMinutes < 0 ? 'under' : 'ok';
-
-  return {
-    description:
-      String(parsed.description || '').trim() ||
-      'Tóm tắt tự động bởi Gemini AI từ tệp giáo án của bạn.',
-    outline,
-    materials,
-    timeEstimate: {
-      totalEstimatedMinutes,
-      plannedMinutes,
-      diffMinutes,
-      status,
-      note: String(parsed.timeNote || '').trim(),
-      activities,
-    },
-  };
+  return parseGeminiRawJson(rawText, plannedMinutes);
 }

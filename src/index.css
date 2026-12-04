@@ -30,6 +30,10 @@
   --warning-border: #f59e0b;
   --warning-text: #78350f;
   --warning-icon: #d97706;
+  --success-bg: #dcfce7;
+  --success-border: #86efac;
+  --success-text: #166534;
+  --success-icon: #16a34a;
   --segment-1: #3730a3;
   --segment-2: #4f46e5;
   --segment-3: #6366f1;
@@ -5539,4 +5543,39 @@ button {
   .history-log-detail-grid {
     grid-template-columns: minmax(0, 1fr);
   }
+}
+
+.preparation-meta-line {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+}
+
+.material-availability-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.material-availability-dot {
+  color: var(--text-muted);
+}
+
+.material-availability-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: var(--success-bg);
+  border: 1px solid var(--success-border);
+  color: var(--success-text);
+  font-weight: 600;
+  line-height: 1.35;
+}
+
+.material-availability-tag svg {
+  color: var(--success-icon);
+  flex: none;
 }

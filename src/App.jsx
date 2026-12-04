@@ -32,7 +32,8 @@ import { AiSettingsModal } from './components/AiSettingsModal.jsx';
 import { matchesAllKeywords } from './utils/text.js';
 import { openMaterialInNewTab } from './utils/openMaterialTab.js';
 import { extractTextFromLessonFile } from './utils/extractDocumentText.js';
-import { analyzeLessonWithGemini } from './services/geminiClient.js';
+import { isMaterialInLesson } from './utils/materialAvailability.js';
+import { ENV_GEMINI_API_KEY, analyzeLessonWithGemini } from './services/geminiClient.js';
 import {
   getActivityLogs,
   getLessonVersions,
@@ -294,12 +295,6 @@ function readDeletedSampleLessonIds() {
     console.error('Không thể đọc danh sách giáo án mẫu đã xóa:', error);
     return [];
   }
-}
-
-function isMaterialAvailable(material) {
-  return typeof material.available === 'boolean'
-    ? material.available
-    : material.status === 'available';
 }
 
 function getPlannedMinutes(lesson) {
@@ -585,7 +580,7 @@ export default function App() {
   const [isLessonFileDragging, setIsLessonFileDragging] = useState(false);
   const [geminiConfig, setGeminiConfig] = useState(readSavedGeminiConfig);
   const [isAiSettingsOpen, setIsAiSettingsOpen] = useState(false);
-  const [useAiOnUpload, setUseAiOnUpload] = useState(() => Boolean(readSavedGeminiConfig().apiKey));
+  const [useAiOnUpload, setUseAiOnUpload] = useState(true);
   const [isAnalyzingAi, setIsAnalyzingAi] = useState(false);
   const [toastMessage, setToastMessage] = useState('');
   const [documentError, setDocumentError] = useState('');
@@ -637,7 +632,7 @@ export default function App() {
   const checkedCount = preparedItems.slice(0, totalCount).filter(Boolean).length;
   const progress = totalCount ? Math.round((checkedCount / totalCount) * 100) : 0;
   const materialsSummary = {
-    available: allMaterials.filter(isMaterialAvailable).length,
+    available: allMaterials.filter(isMaterialInLesson).length,
     total: allMaterials.length,
   };
 
@@ -802,8 +797,7 @@ export default function App() {
     const fileId = `lesson-file-${lessonId}`;
     const periods = Number(newLessonForm.periods);
     const minutesPerPeriod = Number(newLessonForm.minutesPerPeriod);
-    const hasKey = Boolean(geminiConfig?.apiKey?.trim());
-    const shouldUseAi = useAiOnUpload && hasKey;
+    const shouldUseAi = useAiOnUpload;
 
     setIsSubmittingNewLesson(true);
     setIsAnalyzingAi(shouldUseAi);
@@ -1802,7 +1796,9 @@ export default function App() {
             onClick={() => setIsAiSettingsOpen(true)}
           >
             <Sparkles size={16} strokeWidth={1.8} />
-            <span>{geminiConfig.apiKey ? 'Gemini AI (Đã gắn)' : 'Cấu hình AI'}</span>
+            <span>
+              {geminiConfig.apiKey || ENV_GEMINI_API_KEY ? 'Gemini AI (Đã gắn)' : 'Gemini AI'}
+            </span>
           </button>
         </nav>
 
@@ -1892,7 +1888,7 @@ export default function App() {
                         ...(manualMaterialsByLesson[lesson.id] || []),
                       ];
                       const completed = lessonPreparations.filter(Boolean).length;
-                      const availableCount = lessonMaterials.filter(isMaterialAvailable).length;
+                      const availableCount = lessonMaterials.filter(isMaterialInLesson).length;
                       const docHref = buildDocumentPath(lesson.id);
                       const isLessonReviewed = Boolean(reviewConfirmationsByLesson[lesson.id]?.reviewed);
                       return (
@@ -2516,8 +2512,8 @@ export default function App() {
                   <label className="ai-upload-checkbox">
                     <input
                       type="checkbox"
-                      checked={useAiOnUpload && Boolean(geminiConfig.apiKey)}
-                      disabled={!geminiConfig.apiKey || isSubmittingNewLesson}
+                      checked={useAiOnUpload}
+                      disabled={isSubmittingNewLesson}
                       onChange={(event) => setUseAiOnUpload(event.target.checked)}
                     />
                     <span>
@@ -2531,13 +2527,13 @@ export default function App() {
                     onClick={() => setIsAiSettingsOpen(true)}
                     disabled={isSubmittingNewLesson}
                   >
-                    {geminiConfig.apiKey ? 'Đổi API Key' : 'Nhập Gemini API Key'}
+                    {geminiConfig.apiKey ? 'Đổi API Key riêng' : 'Key riêng (tùy chọn)'}
                   </button>
                 </div>
                 <p className="ai-upload-box-hint">
                   {geminiConfig.apiKey
-                    ? `Đang dùng model ${geminiConfig.model}. AI sẽ tự tóm tắt đề mục, thời lượng và danh sách học liệu.`
-                    : 'Chưa cấu hình API Key. Bạn có thể tự nhập Gemini API Key miễn phí để AI tự điền thông tin giáo án.'}
+                    ? `Đang dùng API Key cá nhân (${geminiConfig.model}). AI sẽ tự tóm tắt mục tiêu, thời lượng và học liệu.`
+                    : `Đang dùng model ${geminiConfig.model} qua biến môi trường hệ thống (hoặc nhập key cá nhân nếu muốn).`}
                 </p>
               </div>
 
