@@ -848,46 +848,20 @@ export default function App() {
     const localFile = await getFileLocally(storageKey);
     if (localFile) return localFile;
 
-    // Nếu là giáo án mẫu chưa có tệp thay thế trong IndexedDB -> tạo tệp mẫu từ dữ liệu giáo án
+    // Nếu là giáo án mẫu chưa có tệp thay thế trong IndexedDB -> tải file DOCX/PDF thật từ public/samples
     const sample = sampleLessons.find((s) => s.id === lessonId);
     if (!sample) return null;
 
-    const lines = [
-      'KẾ HOẠCH BÀI DẠY (GIÁO ÁN MẪU)',
-      sample.title,
-      `Môn học: ${sample.subject} | Lớp: ${sample.grade} | Thời lượng: ${formatLessonPeriodInfo(sample)}`,
-      '',
-      sample.description ? `Tóm tắt: ${sample.description}` : '',
-      '',
-      'I. CÁC ĐỀ MỤC CHÍNH',
-      ...(sample.outline || []).map(
-        (sec, idx) => `${idx + 1}. ${sec.title}: ${sec.detail}`,
-      ),
-      '',
-      'II. THIẾT BỊ DẠY HỌC VÀ HỌC LIỆU',
-      ...(sample.materials || []).map(
-        (mat, idx) =>
-          `${idx + 1}. ${mat.name} (${mat.type}) — ${mat.available ? 'Có sẵn trong mẫu' : 'Chưa có sẵn'}`,
-      ),
-      ...(sample.studentMaterials?.length
-        ? [`Học sinh chuẩn bị: ${sample.studentMaterials.join(', ')}`]
-        : []),
-      '',
-      'III. TIẾN TRÌNH DẠY HỌC',
-      ...(sample.timeEstimate?.activities || []).map(
-        (act) =>
-          `- Tiết ${act.period || 1} · ${act.name} (${act.minutes} phút): ${act.description}`,
-      ),
-      sample.timeEstimate
-        ? `Tổng thời lượng: ${sample.timeEstimate.totalEstimatedMinutes}/${sample.timeEstimate.plannedMinutes} phút`
-        : '',
-      sample.timeEstimate?.note ? `Ghi chú: ${sample.timeEstimate.note}` : '',
-    ].filter((line) => line !== undefined);
-
-    const content = lines.join('\n');
-    return new File([content], `${sample.id}.txt`, {
-      type: 'text/plain;charset=utf-8',
-    });
+    if (sample.documentUrl) {
+      const response = await fetch(sample.documentUrl);
+      if (response.ok) {
+        const blob = await response.blob();
+        const fileName = sample.fileName || `${sample.id}.pdf`;
+        const mimeType = sample.fileMime || blob.type || 'application/octet-stream';
+        return new File([blob], fileName, { type: mimeType });
+      }
+    }
+    return null;
   }
 
   async function handleReplaceLessonFile(lessonId, newFile) {

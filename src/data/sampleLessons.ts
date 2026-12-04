@@ -20,6 +20,9 @@ export type SampleLesson = {
   plannedMinutes: number;
   bookSeries?: string;
   documentUrl?: string;
+  fileName?: string;
+  fileSize?: number;
+  fileMime?: string;
   timeEstimate: {
     totalEstimatedMinutes: number;
     plannedMinutes: number;
@@ -53,6 +56,10 @@ export const sampleLessons: SampleLesson[] = [
     grade: 8,
     periods: 1,
     plannedMinutes: 45,
+    documentUrl: "/samples/giao-an-vuot-gio.docx",
+    fileName: "giao-an-vuot-gio.docx",
+    fileSize: 11950,
+    fileMime: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
     timeEstimate: {
       totalEstimatedMinutes: 52,
       plannedMinutes: 45,
@@ -91,6 +98,10 @@ export const sampleLessons: SampleLesson[] = [
     grade: 8,
     periods: 1,
     plannedMinutes: 45,
+    documentUrl: "/samples/giao-an-mau.docx",
+    fileName: "giao-an-mau.docx",
+    fileSize: 11875,
+    fileMime: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
     timeEstimate: {
       totalEstimatedMinutes: 45,
       plannedMinutes: 45,
@@ -130,7 +141,10 @@ export const sampleLessons: SampleLesson[] = [
     periods: 4,
     plannedMinutes: 180,
     bookSeries: "Kết nối tri thức với cuộc sống – Tập 1",
-    documentUrl: "/documents/giao-an-on-thi-toan-12-ban-goc.pdf",
+    documentUrl: "/samples/giao-an-toan-12.pdf",
+    fileName: "ke-hoach-bai-day-on-thi-tot-nghiep-thpt-2027-mon-toan.pdf",
+    fileSize: 754865,
+    fileMime: "application/pdf",
     timeEstimate: {
       totalEstimatedMinutes: 180,
       plannedMinutes: 180,
