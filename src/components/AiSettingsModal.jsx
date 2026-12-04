@@ -1,155 +1,173 @@
-import { useState } from 'react';
-import { X, Sparkles, KeyRound, CheckCircle2 } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import { CheckCircle2, ExternalLink, Eye, EyeOff, KeyRound, Sparkles, Trash2, X } from 'lucide-react';
+
+const GEMINI_MODELS = [
+  'gemini-3.5-flash-lite',
+  'gemini-3.8-flash',
+];
 
 export function AiSettingsModal({ isOpen, onClose, apiConfig, onSaveConfig }) {
-  const [provider, setProvider] = useState(apiConfig?.provider || 'gemini');
   const [apiKey, setApiKey] = useState(apiConfig?.apiKey || '');
-  const [model, setModel] = useState(apiConfig?.model || 'gemini-2.0-flash');
-  const [endpoint, setEndpoint] = useState(
-    apiConfig?.endpoint || 'https://api.openai.com/v1/chat/completions'
-  );
+  const [model, setModel] = useState(apiConfig?.model || 'gemini-3.5-flash-lite');
+  const [showKey, setShowKey] = useState(false);
+
+  useEffect(() => {
+    if (isOpen) {
+      setApiKey(apiConfig?.apiKey || '');
+      setModel(apiConfig?.model || 'gemini-3.5-flash-lite');
+      setShowKey(false);
+    }
+  }, [isOpen, apiConfig]);
 
   if (!isOpen) return null;
 
-  const handleProviderChange = (next) => {
-    setProvider(next);
-    if (next === 'gemini' && (!model || model.startsWith('gpt'))) {
-      setModel('gemini-2.0-flash');
-    } else if (next === 'openai' && (!model || model.startsWith('gemini'))) {
-      setModel('gpt-4o-mini');
-    }
+  const handleSubmit = (event) => {
+    event.preventDefault();
+    onSaveConfig({
+      provider: 'gemini',
+      apiKey: apiKey.trim(),
+      model: model.trim() || 'gemini-3.5-flash-lite',
+    });
+    onClose();
   };
 
-  const handleSubmit = (e) => {
-    e.preventDefault();
-    onSaveConfig({ provider, apiKey, model, endpoint });
+  const handleClearKey = () => {
+    setApiKey('');
+    onSaveConfig({
+      provider: 'gemini',
+      apiKey: '',
+      model: model.trim() || 'gemini-3.5-flash-lite',
+    });
     onClose();
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/40 backdrop-blur-[1px] flex items-center justify-center p-4">
-      <div className="bg-white rounded-2xl border border-[#E6E9F2] w-full max-w-md shadow-xl overflow-hidden">
-        <div className="px-5 py-4 border-b border-[#EEF1F6] flex items-center justify-between">
-          <div className="flex items-center gap-2">
-            <Sparkles className="w-4 h-4 text-[#4759A8]" />
-            <h2 className="text-[15px] font-bold text-[#1E2433]">
-              Cấu hình AI API phân tích giáo án
+    <div
+      className="modal-backdrop ai-modal-backdrop"
+      onMouseDown={(event) => {
+        if (event.target === event.currentTarget) onClose();
+      }}
+    >
+      <section
+        className="new-lesson-modal ai-settings-modal"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="ai-settings-title"
+      >
+        <header className="new-lesson-modal-heading">
+          <div>
+            <span className="section-index">TÍCH HỢP AI · BYOK</span>
+            <h2 id="ai-settings-title">
+              <Sparkles size={17} style={{ display: 'inline', verticalAlign: '-3px', marginRight: 6, color: 'var(--brand-primary)' }} />
+              Cấu hình Gemini API Key
             </h2>
           </div>
           <button
             type="button"
+            className="modal-close-button"
             onClick={onClose}
-            className="p-1 rounded-lg text-[#7A8499] hover:bg-[#F3F5FA] cursor-pointer"
+            aria-label="Đóng hộp thoại cấu hình AI"
           >
-            <X className="w-4 h-4" />
+            <X size={18} />
           </button>
-        </div>
+        </header>
 
-        <form onSubmit={handleSubmit} className="p-5 space-y-4">
-          <div className="p-3 rounded-xl bg-[#EEF2FA] text-[12px] text-[#3B4D9B] leading-relaxed">
-            Nhập API Key của bạn để AI tự động trích xuất hoạt động, thời lượng,
-            học liệu và cảnh báo khi bấm <strong>Bắt đầu rà soát</strong>. Nếu để
-            trống, hệ thống chạy chế độ <strong>Demo cục bộ</strong>.
-          </div>
-
-          <div>
-            <label className="block text-[12px] font-semibold text-[#2F374B] mb-1.5">
-              Nhà cung cấp AI
-            </label>
-            <div className="grid grid-cols-2 gap-2">
-              <button
-                type="button"
-                onClick={() => handleProviderChange('gemini')}
-                className={`py-2 px-3 rounded-lg border text-[12.5px] font-semibold cursor-pointer transition-all ${
-                  provider === 'gemini'
-                    ? 'bg-[#EEF1FA] border-[#4759A8] text-[#3B4D9B]'
-                    : 'bg-white border-[#DCE0EC] text-[#4E586E]'
-                }`}
-              >
-                Google Gemini
-              </button>
-              <button
-                type="button"
-                onClick={() => handleProviderChange('openai')}
-                className={`py-2 px-3 rounded-lg border text-[12.5px] font-semibold cursor-pointer transition-all ${
-                  provider === 'openai'
-                    ? 'bg-[#EEF1FA] border-[#4759A8] text-[#3B4D9B]'
-                    : 'bg-white border-[#DCE0EC] text-[#4E586E]'
-                }`}
-              >
-                OpenAI / Compatible
-              </button>
-            </div>
-          </div>
-
-          <div>
-            <label className="block text-[12px] font-semibold text-[#2F374B] mb-1">
-              API Key
-            </label>
-            <div className="relative">
-              <KeyRound className="w-4 h-4 text-[#8C95AA] absolute left-3 top-1/2 -translate-y-1/2" />
-              <input
-                type="password"
-                value={apiKey}
-                onChange={(e) => setApiKey(e.target.value)}
-                placeholder={
-                  provider === 'gemini' ? 'AIzaSy...' : 'sk-...'
-                }
-                className="w-full pl-9 pr-3 py-2 rounded-lg border border-[#DCE0EC] text-[13px] focus:outline-none focus:border-[#4759A8]"
-              />
-            </div>
-            <p className="text-[11px] text-[#8C95AA] mt-1">
-              Key chỉ lưu trong <code>localStorage</code> trên trình duyệt của bạn.
+        <form className="new-lesson-form" onSubmit={handleSubmit}>
+          <div className="ai-info-banner">
+            <p>
+              Dán <strong>Gemini API Key</strong> cá nhân của bạn để Lessonova tự động đọc tệp giáo án (<code>.docx</code>, <code>.pdf</code>), tóm tắt đề mục, dự đoán thời lượng và trích xuất danh sách học liệu.
             </p>
+            <a
+              href="https://aistudio.google.com/apikey"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="ai-get-key-link"
+            >
+              Lấy Gemini API Key miễn phí tại Google AI Studio <ExternalLink size={12} />
+            </a>
           </div>
 
-          <div>
-            <label className="block text-[12px] font-semibold text-[#2F374B] mb-1">
-              Tên Model
+          <div className="form-field">
+            <label className="form-label" htmlFor="gemini-api-key-input">
+              Gemini API Key
+            </label>
+            <div className="ai-key-input-wrap">
+              <KeyRound size={15} className="ai-key-icon" aria-hidden="true" />
+              <input
+                id="gemini-api-key-input"
+                type={showKey ? 'text' : 'password'}
+                value={apiKey}
+                onChange={(event) => setApiKey(event.target.value)}
+                placeholder="AIzaSy..."
+                autoComplete="off"
+              />
+              <button
+                type="button"
+                className="ai-key-toggle"
+                onClick={() => setShowKey((prev) => !prev)}
+                aria-label={showKey ? 'Ẩn API Key' : 'Hiện API Key'}
+                title={showKey ? 'Ẩn API Key' : 'Hiện API Key'}
+              >
+                {showKey ? <EyeOff size={15} /> : <Eye size={15} />}
+              </button>
+            </div>
+            <span className="ai-key-hint">
+              Khóa chỉ được lưu trong <code>localStorage</code> trên trình duyệt của bạn, không gửi đi bất kỳ máy chủ trung gian nào.
+            </span>
+          </div>
+
+          <div className="form-field">
+            <label className="form-label" htmlFor="gemini-model-input">
+              Model Gemini
             </label>
             <input
+              id="gemini-model-input"
               type="text"
               value={model}
-              onChange={(e) => setModel(e.target.value)}
-              placeholder={
-                provider === 'gemini' ? 'gemini-2.0-flash' : 'gpt-4o-mini'
-              }
-              className="w-full px-3 py-2 rounded-lg border border-[#DCE0EC] text-[13px] focus:outline-none focus:border-[#4759A8]"
+              onChange={(event) => setModel(event.target.value)}
+              placeholder="Ví dụ: gemini-3.5-flash-lite, gemini-3.8-flash"
+              autoComplete="off"
             />
-          </div>
-
-          {provider === 'openai' && (
-            <div>
-              <label className="block text-[12px] font-semibold text-[#2F374B] mb-1">
-                Endpoint URL
-              </label>
-              <input
-                type="url"
-                value={endpoint}
-                onChange={(e) => setEndpoint(e.target.value)}
-                className="w-full px-3 py-2 rounded-lg border border-[#DCE0EC] text-[13px] focus:outline-none focus:border-[#4759A8]"
-              />
+            <div className="duration-suggestions" aria-label="Gợi ý model Gemini">
+              {GEMINI_MODELS.map((m) => (
+                <button
+                  key={m}
+                  type="button"
+                  onClick={() => setModel(m)}
+                >
+                  {m}
+                </button>
+              ))}
             </div>
-          )}
-
-          <div className="pt-2 flex items-center justify-end gap-2.5">
-            <button
-              type="button"
-              onClick={onClose}
-              className="px-3.5 py-2 rounded-lg border border-[#DCE0EC] text-[12.5px] font-semibold text-[#4E586E] hover:bg-[#F7F8FB] cursor-pointer"
-            >
-              Đóng
-            </button>
-            <button
-              type="submit"
-              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-[#4759A8] text-white text-[12.5px] font-semibold hover:bg-[#3A4A94] cursor-pointer"
-            >
-              <CheckCircle2 className="w-3.5 h-3.5" />
-              <span>Lưu cấu hình</span>
-            </button>
           </div>
+
+          <footer className="new-lesson-modal-actions ai-modal-actions">
+            {apiConfig?.apiKey ? (
+              <button
+                type="button"
+                className="ai-clear-key-btn"
+                onClick={handleClearKey}
+              >
+                <Trash2 size={14} /> Xóa Key
+              </button>
+            ) : (
+              <span />
+            )}
+            <div className="ai-modal-right-actions">
+              <button
+                type="button"
+                className="secondary-button"
+                onClick={onClose}
+              >
+                Hủy
+              </button>
+              <button type="submit" className="primary-button">
+                <CheckCircle2 size={15} /> Lưu cấu hình
+              </button>
+            </div>
+          </footer>
         </form>
-      </div>
+      </section>
     </div>
   );
 }

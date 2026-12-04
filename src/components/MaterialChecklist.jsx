@@ -12,6 +12,7 @@ import {
   Upload,
   X,
 } from 'lucide-react';
+import InlineDocumentViewer from './InlineDocumentViewer';
 
 const ALLOWED_FILE_REGEX = /\.(pdf|doc|docx|ppt|pptx|png|jpg|jpeg)$/i;
 const IMAGE_FILE_REGEX = /\.(png|jpg|jpeg|gif|webp)$/i;
@@ -53,11 +54,13 @@ function FileKindIcon({ kindKey, size = 18 }) {
 
 function MaterialThumbnail({
   material,
+  isExpanded,
   onLoadMaterialFile,
-  onOpenMaterial,
+  onClickThumbnail,
 }) {
   const kind = getFileKind(material);
   const isImage = kind.key === 'img';
+  const isDoc = kind.key === 'doc';
   const displayName = getFileDisplayName(material);
 
   const [thumbUrl, setThumbUrl] = useState('');
@@ -92,13 +95,18 @@ function MaterialThumbnail({
     };
   }, [isImage, material.id, onLoadMaterialFile]);
 
+  const tooltip = isDoc
+    ? `${isExpanded ? 'Đóng' : 'Xem trước'} ${displayName} ngay bên dưới`
+    : `Mở ${displayName} ở trang mới`;
+
   return (
     <button
       type="button"
-      className={`material-thumb-button kind-${kind.key}`}
-      onClick={() => onOpenMaterial(material)}
-      aria-label={`Mở ${displayName} ở trang mới`}
-      title={`Mở ${displayName} ở trang mới`}
+      className={`material-thumb-button kind-${kind.key}${isExpanded ? ' is-expanded' : ''}`}
+      onClick={() => onClickThumbnail(material)}
+      aria-expanded={isDoc ? isExpanded : undefined}
+      aria-label={tooltip}
+      title={tooltip}
     >
       {isImage && isLoadingThumb ? (
         <Loader2 size={16} className="material-thumb-spinner" />
@@ -140,6 +148,7 @@ export default function MaterialChecklist({
   const [selectedFile, setSelectedFile] = useState(null);
   const [fileError, setFileError] = useState('');
   const [isDragOver, setIsDragOver] = useState(false);
+  const [expandedMaterialId, setExpandedMaterialId] = useState(null);
   const attachInputRef = useRef(null);
   const customTypeInputRef = useRef(null);
 
@@ -148,6 +157,26 @@ export default function MaterialChecklist({
     Boolean(name.trim()) &&
     (!isOtherType || Boolean(customType.trim())) &&
     !isUploading;
+
+  useEffect(() => {
+    if (
+      expandedMaterialId &&
+      !materials.some((material) => material.id === expandedMaterialId)
+    ) {
+      setExpandedMaterialId(null);
+    }
+  }, [expandedMaterialId, materials]);
+
+  function handleThumbnailClick(material) {
+    const kind = getFileKind(material);
+    if (kind.key === 'doc') {
+      setExpandedMaterialId((current) =>
+        current === material.id ? null : material.id,
+      );
+      return;
+    }
+    onOpenMaterial(material);
+  }
 
   function cancelAdd() {
     setIsAdding(false);
@@ -244,6 +273,7 @@ export default function MaterialChecklist({
             const isManual = material.source === 'manual';
             const isUploaded = material.source === 'device';
             const hasLocalFile = Boolean(isUploaded || material.hasLocalFile);
+            const isExpanded = hasLocalFile && expandedMaterialId === material.id;
             return (
               <div className="checklist-item-group" key={material.id || material.name}>
                 <div className={`checklist-item-row${checked ? ' checked' : ''}`}>
@@ -279,8 +309,9 @@ export default function MaterialChecklist({
                     {hasLocalFile && (
                       <MaterialThumbnail
                         material={material}
+                        isExpanded={isExpanded}
                         onLoadMaterialFile={onLoadMaterialFile}
-                        onOpenMaterial={onOpenMaterial}
+                        onClickThumbnail={handleThumbnailClick}
                       />
                     )}
                     <button
@@ -304,6 +335,14 @@ export default function MaterialChecklist({
                     </button>
                   </div>
                 </div>
+
+                {isExpanded && (
+                  <InlineDocumentViewer
+                    material={material}
+                    onLoadMaterialFile={onLoadMaterialFile}
+                    onClose={() => setExpandedMaterialId(null)}
+                  />
+                )}
               </div>
             );
           })}

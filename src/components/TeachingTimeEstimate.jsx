@@ -1,7 +1,12 @@
 import { useState } from 'react';
 import { ChevronDown, Clock3, Info } from 'lucide-react';
 
-const PERIOD_COLORS = ['#687dbd', '#8b79b7', '#68a08e', '#d2a35f'];
+const SEGMENT_SHADES = [
+  'var(--segment-1)',
+  'var(--segment-2)',
+  'var(--segment-3)',
+  'var(--segment-4)',
+];
 
 function groupActivities(activities) {
   const groups = new Map();
@@ -94,8 +99,7 @@ export default function TeachingTimeEstimate({ estimate, plannedMinutes, periods
                     key={activity.id}
                     style={{
                       width: `${(activity.minutes / groupMinutes) * 100}%`,
-                      backgroundColor: PERIOD_COLORS[groupIndex % PERIOD_COLORS.length],
-                      opacity: 0.62 + (index % 3) * 0.16,
+                      backgroundColor: SEGMENT_SHADES[index % SEGMENT_SHADES.length],
                     }}
                     title={`${activity.name} – ${activity.minutes} phút`}
                     aria-label={`${activity.name} – ${activity.minutes} phút`}

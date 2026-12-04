@@ -33,6 +33,9 @@ function buildDocxPageHtml({ title, downloadUrl, styleHtml, bodyHtml, isMammoth 
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>${safeTitle}</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Google+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
   ${styleHtml || ''}
   <style>
     *, *::before, *::after { box-sizing: border-box; }
@@ -41,7 +44,7 @@ function buildDocxPageHtml({ title, downloadUrl, styleHtml, bodyHtml, isMammoth 
       padding: 0;
       background: #eef0f5;
       color: #1e2433;
-      font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+      font-family: 'Google Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
     }
     .viewer-topbar {
       position: sticky;
@@ -141,7 +144,7 @@ export async function openMaterialInNewTab({
   documentTab.opener = null;
   documentTab.document.title = fileName;
   documentTab.document.body.innerHTML =
-    '<p style="font-family:sans-serif;padding:24px;color:#4a566c;">Đang mở tài liệu...</p>';
+    '<p style="font-family:\'Google Sans\',sans-serif;padding:24px;color:#4a566c;">Đang mở tài liệu...</p>';
 
   try {
     const file = await getFileLocally(material.id);
@@ -238,7 +241,7 @@ export async function openMaterialInNewTab({
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>${safeTitle}</title>
   <style>
-    body { margin: 0; min-height: 100vh; display: grid; place-items: center; background: #eef0f5; font-family: sans-serif; color: #1e2433; }
+    body { margin: 0; min-height: 100vh; display: grid; place-items: center; background: #eef0f5; font-family: 'Google Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; color: #1e2433; }
     .card { background: #fff; padding: 28px 32px; border-radius: 10px; box-shadow: 0 4px 20px rgba(16,24,40,.08); text-align: center; max-width: 420px; width: calc(100vw - 32px); }
     h1 { font-size: 16px; margin: 0 0 8px; word-break: break-word; }
     p { font-size: 13px; color: #68748a; margin: 0 0 18px; }

@@ -3,7 +3,6 @@ import {
   BookOpen,
   Check,
   CheckCircle2,
-  ChevronRight,
   Circle,
   ClipboardCheck,
   Clock3,
@@ -13,6 +12,7 @@ import {
   LayoutDashboard,
   PackageCheck,
   Search,
+  Sparkles,
   Trash2,
   Upload,
   X,
@@ -22,8 +22,13 @@ import LessonSwitcher from './components/LessonSwitcher.jsx';
 import MaterialChecklist from './components/MaterialChecklist.jsx';
 import TeachingTimeEstimate from './components/TeachingTimeEstimate.jsx';
 import ConfirmDeleteDialog from './components/ConfirmDeleteDialog.jsx';
+import AppHeader from './components/AppHeader.jsx';
+import LessonDocumentPage from './components/LessonDocumentPage.jsx';
+import { AiSettingsModal } from './components/AiSettingsModal.jsx';
 import { matchesAllKeywords } from './utils/text.js';
 import { openMaterialInNewTab } from './utils/openMaterialTab.js';
+import { extractTextFromLessonFile } from './utils/extractDocumentText.js';
+import { analyzeLessonWithGemini } from './services/geminiClient.js';
 import appLogo from '../logo/logolessonova.png';
 
 const STORAGE_KEY = 'checklist-hoc-lieu-da-chuan-bi-v1';
@@ -32,8 +37,40 @@ const MANUAL_MATERIALS_STORAGE_KEY = 'checklist-hoc-lieu-them-thu-cong-v1';
 const DELETED_MATERIALS_STORAGE_KEY = 'checklist-hoc-lieu-da-xoa-v1';
 const USER_LESSONS_STORAGE_KEY = 'checklist-giao-an-da-tai-len-v1';
 const DELETED_SAMPLE_LESSONS_STORAGE_KEY = 'checklist-giao-an-mau-da-xoa-v1';
+const GEMINI_CONFIG_STORAGE_KEY = 'lessonova-gemini-config-v1';
 const MATERIAL_DATABASE = 'checklist-hoc-lieu-local-files-v1';
-const MAX_LESSON_FILE_SIZE = 10 * 1024 * 1024;
+
+const RETIRED_GEMINI_MODELS = new Set([
+  'gemini-1.5-flash',
+  'gemini-2.0-flash',
+  'gemini-2.5-flash',
+  'gemini-2.5-pro',
+]);
+
+function readSavedGeminiConfig() {
+  try {
+    const saved = window.localStorage.getItem(GEMINI_CONFIG_STORAGE_KEY);
+    if (saved) {
+      const parsed = JSON.parse(saved);
+      if (parsed && typeof parsed === 'object') {
+        const rawModel = typeof parsed.model === 'string' ? parsed.model.trim() : '';
+        const migratedModel =
+          !rawModel || RETIRED_GEMINI_MODELS.has(rawModel)
+            ? 'gemini-3.5-flash-lite'
+            : rawModel;
+        return {
+          provider: 'gemini',
+          apiKey: typeof parsed.apiKey === 'string' ? parsed.apiKey : '',
+          model: migratedModel,
+        };
+      }
+    }
+  } catch (error) {
+    console.error('Không thể đọc cấu hình Gemini AI:', error);
+  }
+  return { provider: 'gemini', apiKey: '', model: 'gemini-3.5-flash-lite' };
+}
+const MAX_LESSON_FILE_SIZE = 20 * 1024 * 1024;
 const SUBJECT_OPTIONS = [
   'Toán',
   'Ngữ văn',
@@ -347,9 +384,21 @@ async function removeFilesLocally(fileIds) {
 
 function getLessonFileError(file) {
   if (!file) return 'Vui lòng chọn tệp giáo án.';
-  if (!/\.(docx|pdf)$/i.test(file.name)) return 'Chỉ hỗ trợ file .docx hoặc .pdf';
-  if (file.size > MAX_LESSON_FILE_SIZE) return 'File vượt quá 10MB';
+  if (!/\.(docx|pdf|txt|md|png|jpg|jpeg|webp|gif|pptx|ppt|xlsx|xls|doc)$/i.test(file.name)) {
+    return 'Định dạng tệp chưa được hỗ trợ.';
+  }
+  if (file.size > MAX_LESSON_FILE_SIZE) return 'Tệp vượt quá giới hạn 20 MB.';
   return '';
+}
+
+function beautifyFileNameTitle(fileName = '') {
+  const base = String(fileName)
+    .replace(/\.[^/.]+$/, '')
+    .replace(/[_-]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!base) return 'Giáo án chưa đặt tên';
+  return base.charAt(0).toUpperCase() + base.slice(1);
 }
 
 function validateNewLessonForm(form, file) {
@@ -376,10 +425,55 @@ function formatFileSize(bytes) {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
+function parseRouteFromLocation() {
+  if (typeof window === 'undefined') {
+    return { page: 'overview', from: 'overview', lessonId: null };
+  }
+  const { pathname, search } = window.location;
+  const params = new URLSearchParams(search);
+  const fromParam = params.get('from');
+  const from = fromParam === 'overview' ? 'overview' : 'lessons';
+
+  const docMatch = pathname.match(/^\/lessons\/([^/]+)\/document\/?$/);
+  if (docMatch) {
+    return {
+      page: 'document',
+      from,
+      lessonId: decodeURIComponent(docMatch[1]),
+    };
+  }
+
+  const match = pathname.match(/^\/lessons\/([^/]+)\/readiness\/?$/);
+  if (match) {
+    return {
+      page: 'review',
+      from,
+      lessonId: decodeURIComponent(match[1]),
+    };
+  }
+  if (/^\/lessons\/?$/.test(pathname)) {
+    return { page: 'lessons', from: 'lessons', lessonId: null };
+  }
+  return { page: 'overview', from: 'overview', lessonId: null };
+}
+
+function buildReadinessPath(lessonId, from = 'lessons') {
+  const safeFrom = from === 'overview' ? 'overview' : 'lessons';
+  return `/lessons/${encodeURIComponent(lessonId)}/readiness?from=${safeFrom}`;
+}
+
+function buildDocumentPath(lessonId, from = 'lessons') {
+  const safeFrom = from === 'overview' ? 'overview' : 'lessons';
+  return `/lessons/${encodeURIComponent(lessonId)}/document?from=${safeFrom}`;
+}
+
 export default function App() {
-  const [activeLessonId, setActiveLessonId] = useState(sampleLessons[0]?.id || EMPTY_LESSON.id);
-  const [activePage, setActivePage] = useState('overview');
-  const [activeSection, setActiveSection] = useState('overview');
+  const initialRoute = parseRouteFromLocation();
+  const [activeLessonId, setActiveLessonId] = useState(
+    initialRoute.lessonId || sampleLessons[0]?.id || EMPTY_LESSON.id,
+  );
+  const [activePage, setActivePage] = useState(initialRoute.page);
+  const [lessonOrigin, setLessonOrigin] = useState(initialRoute.from);
   const [uploadedLessons, setUploadedLessons] = useState(readSavedUserLessons);
   const [deletedSampleLessonIds, setDeletedSampleLessonIds] = useState(readDeletedSampleLessonIds);
   const [preparationsByLesson, setPreparationsByLesson] = useState(readSavedPreparations);
@@ -424,6 +518,10 @@ export default function App() {
   const [newLessonSubmitError, setNewLessonSubmitError] = useState('');
   const [isSubmittingNewLesson, setIsSubmittingNewLesson] = useState(false);
   const [isLessonFileDragging, setIsLessonFileDragging] = useState(false);
+  const [geminiConfig, setGeminiConfig] = useState(readSavedGeminiConfig);
+  const [isAiSettingsOpen, setIsAiSettingsOpen] = useState(false);
+  const [useAiOnUpload, setUseAiOnUpload] = useState(() => Boolean(readSavedGeminiConfig().apiKey));
+  const [isAnalyzingAi, setIsAnalyzingAi] = useState(false);
   const [toastMessage, setToastMessage] = useState('');
   const [documentError, setDocumentError] = useState('');
   const uploadInputRef = useRef(null);
@@ -501,13 +599,6 @@ export default function App() {
   }, [addedMaterialsByLesson, manualMaterialsByLesson, deletedMaterialsByLesson]);
 
   useEffect(() => {
-    if (activePage !== 'review' || !['materials', 'checklist'].includes(activeSection)) {
-      return;
-    }
-    document.getElementById(activeSection)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-  }, [activePage, activeSection]);
-
-  useEffect(() => {
     if (!isNewLessonModalOpen) return undefined;
     function closeOnEscape(event) {
       if (event.key === 'Escape' && !isSubmittingNewLesson) {
@@ -552,7 +643,7 @@ export default function App() {
     setNewLessonErrors((current) => ({ ...current, [field]: errors[field] || '' }));
   }
 
-  function handleNewLessonFile(file) {
+  async function handleNewLessonFile(file) {
     const fileError = getLessonFileError(file);
     setNewLessonErrors((current) => ({ ...current, file: fileError }));
     setNewLessonSubmitError('');
@@ -562,16 +653,52 @@ export default function App() {
     }
 
     setNewLessonFile(file);
+    const fallbackTitle = beautifyFileNameTitle(file.name);
     setNewLessonForm((current) => ({
       ...current,
-      title: current.title || file.name.replace(/\.(docx|pdf)$/i, '').replace(/[_-]+/g, ' '),
+      title: current.title || fallbackTitle,
     }));
+
+    // Ưu tiên trích dòng tiêu đề đầu tiên từ nội dung tệp nếu có thể
+    try {
+      const text = await extractTextFromLessonFile(file);
+      const firstLine = (text || '')
+        .split(/\r?\n/)
+        .map((line) => line.replace(/^#+\s*/, '').trim())
+        .find((line) => line.length >= 4 && line.length <= 120);
+      if (firstLine) {
+        setNewLessonForm((current) => ({
+          ...current,
+          title:
+            !current.title || current.title === fallbackTitle
+              ? firstLine
+              : current.title,
+        }));
+      }
+    } catch {
+      // Giữ tên tệp đã làm đẹp nếu không trích được văn bản
+    }
   }
 
   function showToast(message, duration = 4000) {
     window.clearTimeout(toastTimeoutRef.current);
     setToastMessage(message);
     toastTimeoutRef.current = window.setTimeout(() => setToastMessage(''), duration);
+  }
+
+  function handleSaveGeminiConfig(nextConfig) {
+    setGeminiConfig(nextConfig);
+    setUseAiOnUpload(Boolean(nextConfig?.apiKey?.trim()));
+    try {
+      window.localStorage.setItem(GEMINI_CONFIG_STORAGE_KEY, JSON.stringify(nextConfig));
+      showToast(
+        nextConfig?.apiKey?.trim()
+          ? 'Đã lưu Gemini API Key trên trình duyệt'
+          : 'Đã xóa Gemini API Key',
+      );
+    } catch (error) {
+      console.error('Không thể lưu cấu hình Gemini AI:', error);
+    }
   }
 
   async function submitNewLesson(event) {
@@ -584,6 +711,41 @@ export default function App() {
     const fileId = `lesson-file-${lessonId}`;
     const periods = Number(newLessonForm.periods);
     const minutesPerPeriod = Number(newLessonForm.minutesPerPeriod);
+    const hasKey = Boolean(geminiConfig?.apiKey?.trim());
+    const shouldUseAi = useAiOnUpload && hasKey;
+
+    setIsSubmittingNewLesson(true);
+    setIsAnalyzingAi(shouldUseAi);
+    setNewLessonSubmitError('');
+
+    let aiResult = null;
+    if (shouldUseAi) {
+      try {
+        const extractedText = await extractTextFromLessonFile(newLessonFile);
+        aiResult = await analyzeLessonWithGemini({
+          apiKey: geminiConfig.apiKey,
+          model: geminiConfig.model,
+          lessonMeta: {
+            subject: newLessonForm.subject,
+            grade: newLessonForm.grade,
+            title: newLessonForm.title.trim(),
+            periods,
+            minutesPerPeriod,
+            note: newLessonForm.note.trim(),
+          },
+          extractedText,
+        });
+      } catch (aiError) {
+        console.error('Lỗi phân tích giáo án bằng Gemini AI:', aiError);
+        setNewLessonSubmitError(
+          aiError?.message || 'Không thể phân tích giáo án bằng Gemini AI. Kiểm tra lại API Key hoặc bỏ chọn phân tích AI.',
+        );
+        setIsSubmittingNewLesson(false);
+        setIsAnalyzingAi(false);
+        return;
+      }
+    }
+
     const uploadedLesson = {
       id: lessonId,
       subject: newLessonForm.subject,
@@ -593,18 +755,22 @@ export default function App() {
       minutesPerPeriod,
       duration: periods * minutesPerPeriod,
       plannedMinutes: periods * minutesPerPeriod,
-      description: 'Tệp được lưu cục bộ trên thiết bị. Nội dung chưa được ứng dụng tự động phân tích.',
-      outline: [],
-      materials: [],
+      description: aiResult
+        ? aiResult.description
+        : 'Tệp được lưu cục bộ trên thiết bị. Nội dung chưa được ứng dụng tự động phân tích.',
+      outline: aiResult ? aiResult.outline : [],
+      materials: aiResult ? aiResult.materials : [],
+      timeEstimate: aiResult ? aiResult.timeEstimate : undefined,
+      analyzedByAi: Boolean(aiResult),
       note: newLessonForm.note.trim(),
       fileId,
       fileName: newLessonFile.name,
       fileSize: newLessonFile.size,
+      fileMime: newLessonFile.type || '',
+      uploadedAt: new Date().toISOString(),
     };
     const nextUploadedLessons = [uploadedLesson, ...uploadedLessons];
 
-    setIsSubmittingNewLesson(true);
-    setNewLessonSubmitError('');
     try {
       await saveFilesLocally([{ id: fileId, file: newLessonFile }]);
       try {
@@ -618,31 +784,118 @@ export default function App() {
         throw error;
       }
       setUploadedLessons(nextUploadedLessons);
+      if (aiResult && aiResult.materials.length > 0) {
+        setPreparationsByLesson((current) => ({
+          ...current,
+          [lessonId]: aiResult.materials.map(() => false),
+        }));
+      }
       setIsNewLessonModalOpen(false);
-      showToast(`Đã gửi giáo án '${uploadedLesson.title}' để rà soát`);
+      showToast(
+        aiResult
+          ? `AI đã phân tích xong '${uploadedLesson.title}'`
+          : `Đã gửi giáo án '${uploadedLesson.title}' để rà soát`,
+      );
     } catch (error) {
       console.error('Không thể lưu giáo án đã tải lên:', error);
       setNewLessonSubmitError('Không thể lưu giáo án trên thiết bị. Vui lòng kiểm tra dung lượng hoặc cài đặt trình duyệt.');
     } finally {
       setIsSubmittingNewLesson(false);
+      setIsAnalyzingAi(false);
     }
   }
+
+  useEffect(() => {
+    const handlePopState = () => {
+      const route = parseRouteFromLocation();
+      setActivePage(route.page);
+      setLessonOrigin(route.from);
+      if (route.lessonId) {
+        setActiveLessonId(route.lessonId);
+      }
+      setDocumentError('');
+    };
+    window.addEventListener('popstate', handlePopState);
+    return () => window.removeEventListener('popstate', handlePopState);
+  }, []);
+
+  const activeSidebarId =
+    activePage === 'overview'
+      ? 'overview'
+      : activePage === 'lessons'
+        ? 'lesson-picker'
+        : lessonOrigin === 'overview'
+          ? 'overview'
+          : 'lesson-picker';
 
   function navigateToSection(sectionId) {
+    setDocumentError('');
     if (sectionId === 'overview') {
       setActivePage('overview');
-      setActiveSection('overview');
+      setLessonOrigin('overview');
+      if (window.location.pathname !== '/') {
+        window.history.pushState(null, '', '/');
+      }
       return;
     }
-    setActivePage('review');
-    setActiveSection(sectionId);
+    setActivePage('lessons');
+    setLessonOrigin('lessons');
+    if (window.location.pathname !== '/lessons') {
+      window.history.pushState(null, '', '/lessons');
+    }
   }
 
-  function openLesson(lessonId, sectionId = 'lesson-picker') {
+  function openLesson(lessonId, from = 'lessons') {
+    const safeFrom = from === 'overview' ? 'overview' : 'lessons';
     setActiveLessonId(lessonId);
     setActivePage('review');
-    setActiveSection(sectionId);
+    setLessonOrigin(safeFrom);
     setDocumentError('');
+    const targetUrl = buildReadinessPath(lessonId, safeFrom);
+    if (`${window.location.pathname}${window.location.search}` !== targetUrl) {
+      window.history.pushState(null, '', targetUrl);
+    }
+  }
+
+  function openLessonDocument(lessonId, from = 'lessons') {
+    const safeFrom = from === 'overview' ? 'overview' : 'lessons';
+    setActiveLessonId(lessonId);
+    setActivePage('document');
+    setLessonOrigin(safeFrom);
+    setDocumentError('');
+    const targetUrl = buildDocumentPath(lessonId, safeFrom);
+    if (`${window.location.pathname}${window.location.search}` !== targetUrl) {
+      window.history.pushState(null, '', targetUrl);
+    }
+  }
+
+  async function handleReplaceLessonFile(lessonId, newFile) {
+    const targetLesson = allLessons.find((l) => l.id === lessonId);
+    const storageKey = targetLesson?.fileId || lessonId;
+    await saveFilesLocally([{ id: storageKey, file: newFile }]);
+
+    const nowIso = new Date().toISOString();
+    const isUserLesson = uploadedLessons.some((l) => l.id === lessonId);
+    if (isUserLesson) {
+      const nextUploaded = uploadedLessons.map((l) =>
+        l.id === lessonId
+          ? {
+              ...l,
+              fileId: storageKey,
+              fileName: newFile.name,
+              fileSize: newFile.size,
+              fileMime: newFile.type || '',
+              uploadedAt: nowIso,
+            }
+          : l,
+      );
+      window.localStorage.setItem(
+        USER_LESSONS_STORAGE_KEY,
+        JSON.stringify(nextUploaded),
+      );
+      setUploadedLessons(nextUploaded);
+    }
+    showToast(`Đã cập nhật tệp '${newFile.name}'`);
   }
 
   async function openSubmittedDocument() {
@@ -989,12 +1242,90 @@ export default function App() {
       ? periodsPreview * minutesPerPeriodPreview
       : 0;
   const isSampleLesson = sampleLessons.some((lesson) => lesson.id === activeLesson.id);
+  const isListPage = activePage === 'overview' || activePage === 'lessons';
+
+  const breadcrumbItems =
+    activePage === 'overview' || activePage === 'lessons'
+      ? [
+          {
+            label: 'Không gian cá nhân',
+            href: '/',
+            onClick: () => navigateToSection('overview'),
+          },
+        ]
+      : activePage === 'document'
+        ? [
+            {
+              label: 'Không gian cá nhân',
+              href: '/',
+              onClick: () => navigateToSection('overview'),
+            },
+            lessonOrigin === 'overview'
+              ? {
+                  label: 'Tổng quan',
+                  href: '/',
+                  onClick: () => navigateToSection('overview'),
+                }
+              : {
+                  label: 'Giáo án của tôi',
+                  href: '/lessons',
+                  onClick: () => navigateToSection('lesson-picker'),
+                },
+            {
+              label: activeLesson.title,
+              href: buildReadinessPath(activeLesson.id, lessonOrigin),
+              onClick: () => openLesson(activeLesson.id, lessonOrigin),
+            },
+          ]
+        : [
+            {
+              label: 'Không gian cá nhân',
+              href: '/',
+              onClick: () => navigateToSection('overview'),
+            },
+            lessonOrigin === 'overview'
+              ? {
+                  label: 'Tổng quan',
+                  href: '/',
+                  onClick: () => navigateToSection('overview'),
+                }
+              : {
+                  label: 'Giáo án của tôi',
+                  href: '/lessons',
+                  onClick: () => navigateToSection('lesson-picker'),
+                },
+          ];
+
+  const breadcrumbCurrentLabel =
+    activePage === 'overview'
+      ? 'Tổng quan'
+      : activePage === 'lessons'
+        ? 'Giáo án của tôi'
+        : activePage === 'document'
+          ? 'Tài liệu'
+          : activeLesson.title;
+
+  const headerBackAction =
+    activePage === 'review' || activePage === 'document'
+      ? lessonOrigin === 'overview'
+        ? {
+            label: 'Quay lại Tổng quan',
+            href: '/',
+            onClick: () => navigateToSection('overview'),
+          }
+        : {
+            label: 'Quay lại Giáo án của tôi',
+            href: '/lessons',
+            onClick: () => navigateToSection('lesson-picker'),
+          }
+      : null;
+
   return (
-    <div className={`app-frame${activePage === 'overview' ? ' overview-mode' : ''}`}>
+    <div className={`app-frame${isListPage || activePage === 'document' ? ' overview-mode' : ''}`}>
       <aside className="sidebar">
         <a
           className="brand"
-          href="#overview"
+          href="/"
           aria-label="lessonova - Checklist giáo án"
           onClick={(event) => {
             event.preventDefault();
@@ -1011,8 +1342,8 @@ export default function App() {
         <nav className="sidebar-nav" aria-label="Điều hướng chính">
           {navigation.map(({ id, label, icon: Icon }) => (
             <a
-              className={`nav-link${activeSection === id ? ' active' : ''}`}
-              href={`#${id}`}
+              className={`nav-link${activeSidebarId === id ? ' active' : ''}`}
+              href={id === 'overview' ? '/' : '/lessons'}
               key={id}
               onClick={(event) => {
                 event.preventDefault();
@@ -1023,6 +1354,14 @@ export default function App() {
               <span>{label}</span>
             </a>
           ))}
+          <button
+            type="button"
+            className="nav-link nav-link-button"
+            onClick={() => setIsAiSettingsOpen(true)}
+          >
+            <Sparkles size={16} strokeWidth={1.8} />
+            <span>{geminiConfig.apiKey ? 'Gemini AI (Đã gắn)' : 'Cấu hình AI'}</span>
+          </button>
         </nav>
 
         <div className="sidebar-bottom">
@@ -1037,25 +1376,20 @@ export default function App() {
       </aside>
 
       <main className="main-column">
-        <div className="main-topbar">
-          <div className="breadcrumbs">
-            <span>{activePage === 'overview' ? 'Không gian cá nhân' : 'Giáo án của tôi'}</span>
-            <ChevronRight size={14} />
-            <strong>{activePage === 'overview' ? 'Tổng quan' : 'Rà soát sẵn sàng'}</strong>
-          </div>
-          <span className="local-data-tag">
-            <span />
-            {activeLesson.fileId ? 'Tệp lưu cục bộ' : 'Dữ liệu mẫu'}
-          </span>
-        </div>
+        <AppHeader
+          items={breadcrumbItems}
+          currentLabel={breadcrumbCurrentLabel}
+          backAction={headerBackAction}
+          dataBadgeLabel={activeLesson.fileId ? 'Tệp lưu cục bộ' : 'Dữ liệu mẫu'}
+        />
 
         <div className="main-content">
-          {activePage === 'overview' ? (
+          {isListPage ? (
             <div className="overview-dashboard">
               <header className="page-heading overview-page-heading">
                 <div className="page-title-wrap">
                   <span className="section-index">KHÔNG GIAN CÁ NHÂN</span>
-                  <h1>Tổng quan</h1>
+                  <h1>{activePage === 'lessons' ? 'Giáo án của tôi' : 'Tổng quan'}</h1>
                   <p>Xem các bài đã gửi rà soát và tiếp tục chuẩn bị cho tiết dạy.</p>
                 </div>
                 <span className="overview-total"><BookOpen size={15} /> {allLessons.length} bài đã gửi</span>
@@ -1117,12 +1451,25 @@ export default function App() {
                       ];
                       const completed = lessonPreparations.filter(Boolean).length;
                       const availableCount = lessonMaterials.filter(isMaterialAvailable).length;
+                      const rowOrigin = activePage === 'lessons' ? 'lessons' : 'overview';
+                      const docHref = buildDocumentPath(lesson.id, rowOrigin);
                       return (
                         <article className="sent-lesson-row" key={lesson.id}>
-                          <div className="sent-lesson-info">
+                          <a
+                            href={docHref}
+                            className="sent-lesson-info sent-lesson-link"
+                            onClick={(event) => {
+                              if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+                              event.preventDefault();
+                              openLessonDocument(lesson.id, rowOrigin);
+                            }}
+                          >
                             <span className="sent-lesson-icon"><BookOpen size={19} /></span>
                             <span className="sent-lesson-copy">
-                              <span className="sent-lesson-subject">{lesson.subject} · Lớp {lesson.grade}</span>
+                              <span className="sent-lesson-subject">
+                                {lesson.subject || 'Chưa xác định'} &bull;{' '}
+                                {lesson.grade ? `Lớp ${lesson.grade}` : 'Chưa xác định lớp'}
+                              </span>
                               <strong title={lesson.title}>{lesson.title}</strong>
                               <span className="sent-lesson-meta">
                                 <span className="sent-lesson-meta-item"><Clock3 size={13} /> {formatLessonPeriodInfo(lesson)}</span>
@@ -1130,23 +1477,30 @@ export default function App() {
                                 <span className="sent-lesson-meta-item"><ClipboardCheck size={13} /> {completed}/{lessonMaterials.length} đã chuẩn bị</span>
                               </span>
                             </span>
-                          </div>
+                          </a>
                           <div className="sent-lesson-actions">
                             <span className="sent-lesson-status">Đã gửi rà soát</span>
                             <div className="sent-lesson-button-row">
-                              <button
-                                type="button"
+                              <a
+                                href={docHref}
                                 className="sent-document-action"
-                                onClick={() => openLesson(lesson.id, 'materials')}
+                                onClick={(event) => {
+                                  if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+                                  event.preventDefault();
+                                  openLessonDocument(lesson.id, rowOrigin);
+                                }}
                                 aria-label="Xem tài liệu"
                                 title="Xem tài liệu"
                               >
                                 <Eye size={18} /> <span className="sent-action-label">Xem tài liệu</span>
-                              </button>
+                              </a>
                               <button
                                 type="button"
                                 className="delete-lesson-button"
-                                onClick={() => requestLessonDeletion(lesson)}
+                                onClick={(event) => {
+                                  event.stopPropagation();
+                                  requestLessonDeletion(lesson);
+                                }}
                                 aria-label={`Xóa giáo án ${lesson.title}`}
                                 title={`Xóa giáo án ${lesson.title}`}
                               >
@@ -1165,6 +1519,19 @@ export default function App() {
                 </div>
               </section>
             </div>
+          ) : activePage === 'document' ? (
+            <LessonDocumentPage
+              lesson={activeLesson}
+              origin={lessonOrigin}
+              onLoadFile={getFileLocally}
+              onReplaceFile={handleReplaceLessonFile}
+              onGoToReadiness={() => openLesson(activeLesson.id, lessonOrigin)}
+              onGoBack={() =>
+                navigateToSection(
+                  lessonOrigin === 'overview' ? 'overview' : 'lesson-picker',
+                )
+              }
+            />
           ) : (
             <>
               <header className="page-heading">
@@ -1172,28 +1539,51 @@ export default function App() {
                   <h1>Rà soát giáo án</h1>
                   <p>Sẵn sàng cho tiết dạy với một vài bước kiểm tra nhanh.</p>
                 </div>
-                <span className="page-context">
-                  <Circle size={7} fill="currentColor" />
-                  {activeLesson.fileId ? 'Tệp tải lên · lưu cục bộ' : 'Chỉ đọc dữ liệu mẫu'}
-                </span>
               </header>
 
               <section className="overview-card">
                 <div className="overview-body">
                   <div className="overview-copy">
-                    <h2>{activeLesson.title}</h2>
+                    <h2>
+                      <a
+                        href={buildDocumentPath(activeLesson.id, lessonOrigin)}
+                        className="overview-card-title-link"
+                        onClick={(event) => {
+                          if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+                          event.preventDefault();
+                          openLessonDocument(activeLesson.id, lessonOrigin);
+                        }}
+                      >
+                        {activeLesson.title}
+                      </a>
+                    </h2>
                     <p>{activeLesson.description}</p>
                     {activeLesson.fileId && (
                       <div className="uploaded-lesson-file">
                         <FileText size={14} />
-                        <span><strong>{activeLesson.fileName}</strong><small>{formatFileSize(activeLesson.fileSize)}</small></span>
-                        <button
-                          type="button"
+                        <a
+                          href={buildDocumentPath(activeLesson.id, lessonOrigin)}
+                          className="uploaded-file-name-link"
+                          onClick={(event) => {
+                            if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+                            event.preventDefault();
+                            openLessonDocument(activeLesson.id, lessonOrigin);
+                          }}
+                        >
+                          <strong>{activeLesson.fileName}</strong>
+                          <small>{formatFileSize(activeLesson.fileSize)}</small>
+                        </a>
+                        <a
+                          href={buildDocumentPath(activeLesson.id, lessonOrigin)}
                           className="sent-document-action review-document-action"
-                          onClick={openSubmittedDocument}
+                          onClick={(event) => {
+                            if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+                            event.preventDefault();
+                            openLessonDocument(activeLesson.id, lessonOrigin);
+                          }}
                         >
                           <Eye size={14} /> Xem tài liệu đã gửi
-                        </button>
+                        </a>
                       </div>
                     )}
                     {activeLesson.documentUrl && (
@@ -1223,10 +1613,20 @@ export default function App() {
                         : `${getPlannedMinutes(activeLesson)} phút · 1 tiết`}</span>
                     </div>
                   </div>
-                  <div className="overview-illustration" aria-hidden="true">
+                  <a
+                    href={buildDocumentPath(activeLesson.id, lessonOrigin)}
+                    className="overview-illustration overview-illustration-link"
+                    aria-label={`Mở tài liệu ${activeLesson.title}`}
+                    title={`Mở tài liệu ${activeLesson.title}`}
+                    onClick={(event) => {
+                      if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+                      event.preventDefault();
+                      openLessonDocument(activeLesson.id, lessonOrigin);
+                    }}
+                  >
                     <BookOpen size={43} strokeWidth={1.35} />
                     <span />
-                  </div>
+                  </a>
                 </div>
               </section>
 
@@ -1357,7 +1757,7 @@ export default function App() {
                     className="visually-hidden-input"
                     id="new-lesson-file"
                     type="file"
-                    accept=".docx,.pdf,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+                    accept=".docx,.pdf,.txt,.md,.png,.jpg,.jpeg,.webp,.gif,.pptx,.ppt,.xlsx,.xls,.doc"
                     onChange={(event) => {
                       handleNewLessonFile(event.currentTarget.files[0] || null);
                       event.currentTarget.value = '';
@@ -1378,7 +1778,7 @@ export default function App() {
                         <span className="lesson-file-icon"><Upload size={19} /></span>
                         <span className="lesson-file-description">
                           <strong>Kéo thả tệp vào đây hoặc bấm để chọn</strong>
-                          <small>Chỉ nhận .docx hoặc .pdf · Tối đa 10MB</small>
+                          <small>Hỗ trợ .docx, .pdf, .txt, .md, ảnh, .pptx, .xlsx · Tối đa 20MB</small>
                         </span>
                       </>
                     )}
@@ -1524,6 +1924,36 @@ export default function App() {
                 />
               </div>
 
+              <div className="ai-upload-box">
+                <div className="ai-upload-box-top">
+                  <label className="ai-upload-checkbox">
+                    <input
+                      type="checkbox"
+                      checked={useAiOnUpload && Boolean(geminiConfig.apiKey)}
+                      disabled={!geminiConfig.apiKey || isSubmittingNewLesson}
+                      onChange={(event) => setUseAiOnUpload(event.target.checked)}
+                    />
+                    <span>
+                      <Sparkles size={14} style={{ display: 'inline', verticalAlign: '-2px', marginRight: 5, color: 'var(--brand-primary)' }} />
+                      <strong>Phân tích tự động bằng Gemini AI</strong>
+                    </span>
+                  </label>
+                  <button
+                    type="button"
+                    className="ai-inline-config-btn"
+                    onClick={() => setIsAiSettingsOpen(true)}
+                    disabled={isSubmittingNewLesson}
+                  >
+                    {geminiConfig.apiKey ? 'Đổi API Key' : 'Nhập Gemini API Key'}
+                  </button>
+                </div>
+                <p className="ai-upload-box-hint">
+                  {geminiConfig.apiKey
+                    ? `Đang dùng model ${geminiConfig.model}. AI sẽ tự tóm tắt đề mục, thời lượng và danh sách học liệu.`
+                    : 'Chưa cấu hình API Key. Bạn có thể tự nhập Gemini API Key miễn phí để AI tự điền thông tin giáo án.'}
+                </p>
+              </div>
+
               {newLessonSubmitError && <p className="form-submit-error" role="alert">{newLessonSubmitError}</p>}
 
               <footer className="new-lesson-modal-actions">
@@ -1541,7 +1971,11 @@ export default function App() {
                   disabled={!canSubmitNewLesson || isSubmittingNewLesson}
                 >
                   <Upload size={15} />
-                  {isSubmittingNewLesson ? 'Đang lưu...' : 'Gửi rà soát'}
+                  {isAnalyzingAi
+                    ? 'Đang phân tích bằng AI...'
+                    : isSubmittingNewLesson
+                      ? 'Đang lưu...'
+                      : 'Gửi rà soát'}
                 </button>
               </footer>
             </form>
@@ -1575,6 +2009,13 @@ export default function App() {
         onCancel={cancelMaterialDeletion}
         loading={isDeletingMaterial}
         errorMessage={materialDeleteError}
+      />
+
+      <AiSettingsModal
+        isOpen={isAiSettingsOpen}
+        onClose={() => setIsAiSettingsOpen(false)}
+        apiConfig={geminiConfig}
+        onSaveConfig={handleSaveGeminiConfig}
       />
 
     </div>
