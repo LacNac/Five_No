@@ -50,8 +50,8 @@ export type SampleLesson = {
 export const sampleLessons: SampleLesson[] = [
   {
     id: "van8-viet-doan-tu-su",
-    title: "Viết đoạn văn tự sự kết hợp miêu tả (52/45 phút)",
-    description: "Nhận biết đặc điểm đoạn văn tự sự có yếu tố miêu tả và viết đoạn văn 8–10 câu theo dàn ý (bản 52 phút, vượt 7 phút).",
+    title: "Viết đoạn văn tự sự kết hợp miêu tả (52 phút)",
+    description: "Nhận biết đặc điểm đoạn văn tự sự có yếu tố miêu tả và viết đoạn văn 8–10 câu theo dàn ý",
     subject: "Ngữ văn",
     grade: 8,
     periods: 1,

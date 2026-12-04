@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import {
-  AlertCircle,
   Check,
+  ClipboardCheck,
   FileImage,
   FileSpreadsheet,
   FileText,
@@ -233,40 +233,42 @@ export default function MaterialChecklist({
   }
 
   return (
-    <aside className="review-rail" id="checklist">
-      <div className="rail-header">
-        <div>
-          <span className="rail-kicker">TRƯỚC GIỜ LÊN LỚP</span>
-          <h2>Checklist học liệu cần chuẩn bị</h2>
+    <section
+      className="review-data-card material-checklist-card"
+      id="checklist"
+      aria-labelledby="material-checklist-title"
+    >
+      <div className="material-card-header">
+        <div className="review-data-heading">
+          <span className="review-data-icon"><ClipboardCheck size={16} /></span>
+          <h2 id="material-checklist-title">Học liệu cần dùng</h2>
         </div>
-        <span className="rail-readonly">Tự tick</span>
+        <span className="material-count-pill">{totalCount} học liệu</span>
       </div>
 
-      <section className="progress-card">
+      <div className="material-progress-block">
+        <div className="material-progress-meta">
+          <strong className="material-progress-count">
+            {checkedCount}/{totalCount} học liệu đã chuẩn bị
+          </strong>
+          <span className="material-progress-percent">{progress}%</span>
+        </div>
         <div
-          className="progress-ring"
-          style={{ '--progress': `${progress}%` }}
+          className="progress-line"
           role="progressbar"
           aria-label="Tiến độ chuẩn bị học liệu"
           aria-valuemin={0}
           aria-valuemax={totalCount}
           aria-valuenow={checkedCount}
         >
-          <div className="progress-ring-inner">
-            <strong>{progress}%</strong>
-            <small>đã chuẩn bị</small>
-          </div>
+          <span style={{ width: `${progress}%` }} />
         </div>
-        <strong className="progress-count">{checkedCount}/{totalCount} học liệu đã chuẩn bị</strong>
-        <span className="progress-caption">Tick sau khi chuẩn bị xong · mục tiêu dưới 2 phút/bài</span>
-        <div className="progress-line"><span style={{ width: `${progress}%` }} /></div>
-      </section>
+        <span className="material-progress-caption">
+          Tick sau khi chuẩn bị xong · mục tiêu dưới 2 phút/bài
+        </span>
+      </div>
 
-      <section className="checklist-section">
-        <div className="checklist-section-heading">
-          <h3>Học liệu cần dùng</h3>
-          <span>{totalCount} học liệu</span>
-        </div>
+      <div className="checklist-section">
         <div className="checklist-items">
           {materials.map((material, index) => {
             const checked = Boolean(preparedItems[index]);
@@ -469,28 +471,13 @@ export default function MaterialChecklist({
               ? 'Đã xác nhận đã chuẩn bị đủ học liệu cho bài này.'
               : 'Tick sau khi giảng viên đã chuẩn bị xong từng học liệu.'}
         </p>
-      </section>
+      </div>
 
       {(saveError || metadataSaveError) && (
         <p className="save-error" role="alert">
           Không lưu được thay đổi trên thiết bị này. Vui lòng kiểm tra cài đặt trình duyệt.
         </p>
       )}
-
-      <div className="rail-note">
-        <AlertCircle size={15} />
-        <p>
-          <strong>Trạng thái do giảng viên xác nhận</strong>
-          {lesson.fileId
-            ? 'Tệp giáo án được lưu trên thiết bị; học liệu do giảng viên bổ sung và tự xác nhận chuẩn bị.'
-            : 'Các mục tick “đã chuẩn bị” được lưu riêng theo từng giáo án trên thiết bị.'}
-        </p>
-      </div>
-
-      <div className="rail-bottom">
-        <span className="rail-privacy-dot" />
-        Không cần tài khoản · Không gửi dữ liệu đi
-      </div>
-    </aside>
+    </section>
   );
 }

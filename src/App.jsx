@@ -8,10 +8,13 @@ import {
   Clock3,
   Eye,
   FileText,
+  History,
   Info,
   PackageCheck,
+  Pencil,
   Search,
   Sparkles,
+  Target,
   Trash2,
   Upload,
   X,
@@ -19,15 +22,24 @@ import {
 import { sampleLessons } from './data/sampleLessons.ts';
 import LessonSwitcher from './components/LessonSwitcher.jsx';
 import MaterialChecklist from './components/MaterialChecklist.jsx';
+import ReviewConfirmationRail from './components/ReviewConfirmationRail.jsx';
 import TeachingTimeEstimate from './components/TeachingTimeEstimate.jsx';
 import ConfirmDeleteDialog from './components/ConfirmDeleteDialog.jsx';
 import AppHeader from './components/AppHeader.jsx';
 import LessonDocumentPage from './components/LessonDocumentPage.jsx';
+import LessonHistoryPage from './components/LessonHistoryPage.jsx';
 import { AiSettingsModal } from './components/AiSettingsModal.jsx';
 import { matchesAllKeywords } from './utils/text.js';
 import { openMaterialInNewTab } from './utils/openMaterialTab.js';
 import { extractTextFromLessonFile } from './utils/extractDocumentText.js';
 import { analyzeLessonWithGemini } from './services/geminiClient.js';
+import {
+  getActivityLogs,
+  getLessonVersions,
+  logActivity,
+  restoreLessonVersion,
+  saveLessonVersion,
+} from './utils/lessonHistory.js';
 import appLogo from '../logo/logolessonova.png';
 
 const STORAGE_KEY = 'checklist-hoc-lieu-da-chuan-bi-v1';
@@ -37,6 +49,8 @@ const DELETED_MATERIALS_STORAGE_KEY = 'checklist-hoc-lieu-da-xoa-v1';
 const USER_LESSONS_STORAGE_KEY = 'checklist-giao-an-da-tai-len-v1';
 const DELETED_SAMPLE_LESSONS_STORAGE_KEY = 'checklist-giao-an-mau-da-xoa-v1';
 const GEMINI_CONFIG_STORAGE_KEY = 'lessonova-gemini-config-v1';
+const REVIEW_CONFIRMATION_STORAGE_KEY = 'lessonova-review-confirmations-v1';
+const LESSON_EDITS_STORAGE_KEY = 'lessonova_lesson_edits_v1';
 const MATERIAL_DATABASE = 'checklist-hoc-lieu-local-files-v1';
 
 const RETIRED_GEMINI_MODELS = new Set([
@@ -95,7 +109,20 @@ const EMPTY_LESSON = {
 
 const navigation = [
   { id: 'lesson-picker', label: 'Giáo án của tôi', icon: BookOpen },
+  { id: 'history', label: 'Lịch sử thay đổi', icon: History },
 ];
+
+function readSavedLessonEdits() {
+  try {
+    const saved = window.localStorage.getItem(LESSON_EDITS_STORAGE_KEY);
+    if (!saved) return {};
+    const parsed = JSON.parse(saved);
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
+  } catch (error) {
+    console.error('Không thể đọc bản chỉnh sửa giáo án:', error);
+    return {};
+  }
+}
 
 function readSavedPreparations() {
   try {
@@ -110,6 +137,33 @@ function readSavedPreparations() {
     );
   } catch (error) {
     console.error('Không thể đọc trạng thái học liệu đã lưu:', error);
+    return {};
+  }
+}
+
+function readSavedReviewConfirmations() {
+  try {
+    const saved = window.localStorage.getItem(REVIEW_CONFIRMATION_STORAGE_KEY);
+    if (!saved) return {};
+    const parsed = JSON.parse(saved);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
+    return Object.fromEntries(
+      Object.entries(parsed)
+        .filter(([lessonId, entry]) => typeof lessonId === 'string' && entry && typeof entry === 'object')
+        .map(([lessonId, entry]) => [
+          lessonId,
+          {
+            reviewed: Boolean(entry.reviewed),
+            reviewedAt: typeof entry.reviewedAt === 'string' ? entry.reviewedAt : null,
+            checkedDuration: Boolean(entry.checkedDuration),
+            checkedTeachingInfo: Boolean(entry.checkedTeachingInfo),
+            checkedObjectives: Boolean(entry.checkedObjectives),
+            checkedMaterialsWhenEmpty: Boolean(entry.checkedMaterialsWhenEmpty),
+          },
+        ]),
+    );
+  } catch (error) {
+    console.error('Không thể đọc trạng thái xác nhận đã kiểm tra:', error);
     return {};
   }
 }
@@ -429,6 +483,10 @@ function parseRouteFromLocation() {
   }
   const { pathname } = window.location;
 
+  if (/^\/history\/?$/.test(pathname)) {
+    return { page: 'history', from: 'history', lessonId: null };
+  }
+
   const docMatch = pathname.match(/^\/lessons\/([^/]+)\/document\/?$/);
   if (docMatch) {
     return {
@@ -465,8 +523,15 @@ export default function App() {
   const [activePage, setActivePage] = useState(initialRoute.page);
   const [lessonOrigin, setLessonOrigin] = useState(initialRoute.from);
   const [uploadedLessons, setUploadedLessons] = useState(readSavedUserLessons);
+  const [lessonEditsByLesson, setLessonEditsByLesson] = useState(readSavedLessonEdits);
+  const [activityLogs, setActivityLogs] = useState(getActivityLogs);
+  const [lessonVersions, setLessonVersions] = useState(getLessonVersions);
   const [deletedSampleLessonIds, setDeletedSampleLessonIds] = useState(readDeletedSampleLessonIds);
   const [preparationsByLesson, setPreparationsByLesson] = useState(readSavedPreparations);
+  const [reviewConfirmationsByLesson, setReviewConfirmationsByLesson] = useState(
+    readSavedReviewConfirmations,
+  );
+  const [reviewConfirmationSaveError, setReviewConfirmationSaveError] = useState(false);
   const [addedMaterialsByLesson, setAddedMaterialsByLesson] = useState(readSavedUploads);
   const [manualMaterialsByLesson, setManualMaterialsByLesson] = useState(readSavedManualMaterials);
   const [deletedMaterialsByLesson, setDeletedMaterialsByLesson] = useState(readDeletedMaterials);
@@ -495,6 +560,16 @@ export default function App() {
   const [isUploading, setIsUploading] = useState(false);
   const [uploadTargetLessonId, setUploadTargetLessonId] = useState(null);
   const [isNewLessonModalOpen, setIsNewLessonModalOpen] = useState(false);
+  const [isEditLessonModalOpen, setIsEditLessonModalOpen] = useState(false);
+  const [editLessonForm, setEditLessonForm] = useState({
+    title: '',
+    subject: '',
+    grade: '',
+    periods: '1',
+    minutesPerPeriod: '45',
+    description: '',
+    note: '',
+  });
   const [newLessonFile, setNewLessonFile] = useState(null);
   const [newLessonForm, setNewLessonForm] = useState({
     subject: '',
@@ -523,7 +598,9 @@ export default function App() {
   const allLessons = [
     ...uploadedLessons,
     ...sampleLessons.filter((lesson) => !deletedSampleIds.has(lesson.id)),
-  ];
+  ].map((lesson) =>
+    lessonEditsByLesson[lesson.id] ? { ...lesson, ...lessonEditsByLesson[lesson.id] } : lesson,
+  );
   const filteredLessons = allLessons.filter((lesson) => {
     if (!debouncedSearchQuery.trim()) return true;
     const hiddenMaterialIds = new Set(deletedMaterialsByLesson[lesson.id] || []);
@@ -573,6 +650,30 @@ export default function App() {
       setSaveError(true);
     }
   }, [preparationsByLesson]);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(
+        REVIEW_CONFIRMATION_STORAGE_KEY,
+        JSON.stringify(reviewConfirmationsByLesson),
+      );
+      setReviewConfirmationSaveError(false);
+    } catch (error) {
+      console.error('Không thể lưu trạng thái xác nhận đã kiểm tra:', error);
+      setReviewConfirmationSaveError(true);
+    }
+  }, [reviewConfirmationsByLesson]);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(
+        LESSON_EDITS_STORAGE_KEY,
+        JSON.stringify(lessonEditsByLesson),
+      );
+    } catch (error) {
+      console.error('Không thể lưu bản chỉnh sửa giáo án:', error);
+    }
+  }, [lessonEditsByLesson]);
 
   useEffect(() => {
     try {
@@ -774,12 +875,33 @@ export default function App() {
         throw error;
       }
       setUploadedLessons(nextUploadedLessons);
+      const initialPrepared = aiResult && aiResult.materials.length > 0
+        ? aiResult.materials.map(() => false)
+        : [];
       if (aiResult && aiResult.materials.length > 0) {
         setPreparationsByLesson((current) => ({
           ...current,
-          [lessonId]: aiResult.materials.map(() => false),
+          [lessonId]: initialPrepared,
         }));
       }
+      recordLessonChange(
+        uploadedLesson,
+        {
+          preparedItems: initialPrepared,
+          addedMaterials: [],
+          manualMaterials: [],
+          deletedMaterialIds: [],
+          reviewConfirmation: {
+            reviewed: false,
+            reviewedAt: null,
+            checkedDuration: false,
+            checkedObjectives: false,
+            checkedMaterialsWhenEmpty: false,
+          },
+        },
+        `Đã tạo giáo án "${uploadedLesson.title}"`,
+        'CREATE',
+      );
       setIsNewLessonModalOpen(false);
       showToast(
         aiResult
@@ -809,7 +931,260 @@ export default function App() {
     return () => window.removeEventListener('popstate', handlePopState);
   }, []);
 
-  const activeSidebarId = 'lesson-picker';
+  const activeSidebarId = activePage === 'history' ? 'history' : 'lesson-picker';
+
+  function buildLessonSnapshot(lesson, overrides = {}) {
+    if (!lesson || lesson.id === EMPTY_LESSON.id) return null;
+    const lessonId = lesson.id;
+    return {
+      lesson: overrides.lesson || lesson,
+      preparedItems: overrides.preparedItems ?? (preparationsByLesson[lessonId] || []),
+      addedMaterials: overrides.addedMaterials ?? (addedMaterialsByLesson[lessonId] || []),
+      manualMaterials: overrides.manualMaterials ?? (manualMaterialsByLesson[lessonId] || []),
+      deletedMaterialIds:
+        overrides.deletedMaterialIds ?? (deletedMaterialsByLesson[lessonId] || []),
+      reviewConfirmation: overrides.reviewConfirmation ?? (
+        reviewConfirmationsByLesson[lessonId] || {
+          reviewed: false,
+          reviewedAt: null,
+          checkedDuration: false,
+          checkedObjectives: false,
+          checkedMaterialsWhenEmpty: false,
+        }
+      ),
+    };
+  }
+
+  function recordLessonChange(lesson, overrides, description, actionType = 'EDIT') {
+    const snapshot = buildLessonSnapshot(lesson, overrides);
+    if (!snapshot) return;
+    const result = saveLessonVersion(lesson.id, snapshot, description, actionType);
+    if (result.versions) setLessonVersions(result.versions);
+    if (result.logs) setActivityLogs(result.logs);
+  }
+
+  function handleRestoreDeletedLesson(log) {
+    if (!log?.lessonId) return;
+    const lessonId = log.lessonId;
+    const snap = log.details?.snapshot || null;
+    const isSample = sampleLessons.some((item) => item.id === lessonId);
+
+    if (isSample) {
+      const nextDeletedSampleLessonIds = deletedSampleLessonIds.filter((id) => id !== lessonId);
+      try {
+        window.localStorage.setItem(
+          DELETED_SAMPLE_LESSONS_STORAGE_KEY,
+          JSON.stringify(nextDeletedSampleLessonIds),
+        );
+      } catch (error) {
+        console.error('Không thể khôi phục giáo án mẫu đã xóa:', error);
+      }
+      setDeletedSampleLessonIds(nextDeletedSampleLessonIds);
+      if (snap?.lesson) {
+        setLessonEditsByLesson((current) => ({
+          ...current,
+          [lessonId]: snap.lesson,
+        }));
+      }
+    } else if (snap?.lesson) {
+      const nextUploaded = [
+        snap.lesson,
+        ...uploadedLessons.filter((item) => item.id !== lessonId),
+      ];
+      try {
+        window.localStorage.setItem(USER_LESSONS_STORAGE_KEY, JSON.stringify(nextUploaded));
+      } catch (error) {
+        console.error('Không thể khôi phục giáo án đã xóa:', error);
+        showToast('Không thể khôi phục giáo án trên thiết bị này.');
+        return;
+      }
+      setUploadedLessons(nextUploaded);
+    } else {
+      showToast('Không tìm thấy dữ liệu để khôi phục giáo án này.');
+      return;
+    }
+
+    if (snap) {
+      setPreparationsByLesson((current) => ({
+        ...current,
+        [lessonId]: Array.isArray(snap.preparedItems) ? snap.preparedItems.map(Boolean) : [],
+      }));
+      setAddedMaterialsByLesson((current) => ({
+        ...current,
+        [lessonId]: Array.isArray(snap.addedMaterials) ? snap.addedMaterials : [],
+      }));
+      setManualMaterialsByLesson((current) => ({
+        ...current,
+        [lessonId]: Array.isArray(snap.manualMaterials) ? snap.manualMaterials : [],
+      }));
+      setDeletedMaterialsByLesson((current) => ({
+        ...current,
+        [lessonId]: Array.isArray(snap.deletedMaterialIds) ? snap.deletedMaterialIds : [],
+      }));
+      if (snap.reviewConfirmation) {
+        setReviewConfirmationsByLesson((current) => ({
+          ...current,
+          [lessonId]: snap.reviewConfirmation,
+        }));
+      }
+    }
+
+    const lessonTitle = snap?.lesson?.title || log.lessonTitle || 'Giáo án';
+    const logRes = logActivity({
+      lessonId,
+      lessonTitle,
+      actionType: 'RESTORE',
+      description: `Đã khôi phục giáo án đã xóa "${lessonTitle}"`,
+    });
+    if (logRes.logs) setActivityLogs(logRes.logs);
+    showToast(`Đã khôi phục giáo án '${lessonTitle}'`);
+  }
+
+  function handleRestoreLessonVersion(lessonId, versionId) {
+    const result = restoreLessonVersion(lessonId, versionId);
+    if (!result.ok) {
+      showToast(result.error || 'Không thể khôi phục phiên bản.');
+      return;
+    }
+
+    const snap = result.restoredSnapshot || {};
+    const restoredLesson = snap.lesson;
+    if (restoredLesson) {
+      const isUserLesson = uploadedLessons.some((l) => l.id === lessonId);
+      if (isUserLesson) {
+        const nextUploaded = uploadedLessons.map((l) =>
+          l.id === lessonId ? { ...l, ...restoredLesson } : l,
+        );
+        try {
+          window.localStorage.setItem(USER_LESSONS_STORAGE_KEY, JSON.stringify(nextUploaded));
+        } catch (error) {
+          console.error('Không thể lưu giáo án đã khôi phục:', error);
+        }
+        setUploadedLessons(nextUploaded);
+      } else {
+        setLessonEditsByLesson((current) => ({
+          ...current,
+          [lessonId]: restoredLesson,
+        }));
+      }
+      if (deletedSampleLessonIds.includes(lessonId)) {
+        const nextDeleted = deletedSampleLessonIds.filter((id) => id !== lessonId);
+        try {
+          window.localStorage.setItem(
+            DELETED_SAMPLE_LESSONS_STORAGE_KEY,
+            JSON.stringify(nextDeleted),
+          );
+        } catch (error) {
+          console.error('Không thể khôi phục giáo án mẫu đã xóa:', error);
+        }
+        setDeletedSampleLessonIds(nextDeleted);
+      }
+    }
+
+    setPreparationsByLesson((current) => ({
+      ...current,
+      [lessonId]: Array.isArray(snap.preparedItems) ? snap.preparedItems.map(Boolean) : [],
+    }));
+    setAddedMaterialsByLesson((current) => ({
+      ...current,
+      [lessonId]: Array.isArray(snap.addedMaterials) ? snap.addedMaterials : [],
+    }));
+    setManualMaterialsByLesson((current) => ({
+      ...current,
+      [lessonId]: Array.isArray(snap.manualMaterials) ? snap.manualMaterials : [],
+    }));
+    setDeletedMaterialsByLesson((current) => ({
+      ...current,
+      [lessonId]: Array.isArray(snap.deletedMaterialIds) ? snap.deletedMaterialIds : [],
+    }));
+    if (snap.reviewConfirmation) {
+      setReviewConfirmationsByLesson((current) => ({
+        ...current,
+        [lessonId]: snap.reviewConfirmation,
+      }));
+    }
+
+    if (result.versions) setLessonVersions(result.versions);
+    if (result.logs) setActivityLogs(result.logs);
+    showToast(`Đã khôi phục giáo án về Phiên bản ${result.targetVersion.versionNumber}`);
+  }
+
+  function openEditLessonModal() {
+    setEditLessonForm({
+      title: activeLesson.title || '',
+      subject: activeLesson.subject || '',
+      grade: String(activeLesson.grade || ''),
+      periods: String(getPeriodCount(activeLesson)),
+      minutesPerPeriod: String(getMinutesPerPeriod(activeLesson) || 45),
+      description: activeLesson.description || '',
+      note: activeLesson.note || '',
+    });
+    setIsEditLessonModalOpen(true);
+  }
+
+  function submitEditLesson(event) {
+    event.preventDefault();
+    const trimmedTitle = editLessonForm.title.trim();
+    if (!trimmedTitle) return;
+    const periods = Math.max(1, Math.min(10, Number(editLessonForm.periods) || 1));
+    const minutesPerPeriod = Math.max(
+      1,
+      Math.min(120, Number(editLessonForm.minutesPerPeriod) || 45),
+    );
+    const updatedLesson = {
+      ...activeLesson,
+      title: trimmedTitle,
+      subject: editLessonForm.subject || activeLesson.subject,
+      grade: editLessonForm.grade || activeLesson.grade,
+      periods,
+      minutesPerPeriod,
+      duration: periods * minutesPerPeriod,
+      plannedMinutes: periods * minutesPerPeriod,
+      description: editLessonForm.description.trim(),
+      note: editLessonForm.note.trim(),
+    };
+
+    const isUserLesson = uploadedLessons.some((l) => l.id === activeLesson.id);
+    if (isUserLesson) {
+      const nextUploaded = uploadedLessons.map((l) =>
+        l.id === activeLesson.id ? updatedLesson : l,
+      );
+      try {
+        window.localStorage.setItem(USER_LESSONS_STORAGE_KEY, JSON.stringify(nextUploaded));
+      } catch (error) {
+        console.error('Không thể lưu chỉnh sửa giáo án:', error);
+      }
+      setUploadedLessons(nextUploaded);
+    } else {
+      setLessonEditsByLesson((current) => ({
+        ...current,
+        [activeLesson.id]: updatedLesson,
+      }));
+    }
+
+    const changes = [];
+    if (activeLesson.title !== updatedLesson.title) changes.push('tên giáo án');
+    if ((activeLesson.description || '') !== updatedLesson.description) {
+      changes.push('mục tiêu bài học');
+    }
+    if ((activeLesson.note || '') !== updatedLesson.note) changes.push('ghi chú');
+    if (
+      activeLesson.subject !== updatedLesson.subject ||
+      String(activeLesson.grade) !== String(updatedLesson.grade)
+    ) {
+      changes.push('môn/lớp');
+    }
+    if (getPlannedMinutes(activeLesson) !== updatedLesson.plannedMinutes) {
+      changes.push('thời lượng');
+    }
+    const desc = changes.length
+      ? `Đã chỉnh sửa ${changes.join(', ')} của giáo án "${updatedLesson.title}"`
+      : `Đã chỉnh sửa giáo án "${updatedLesson.title}"`;
+
+    recordLessonChange(updatedLesson, { lesson: updatedLesson }, desc, 'EDIT');
+    setIsEditLessonModalOpen(false);
+    showToast('Đã lưu chỉnh sửa giáo án');
+  }
 
   function navigateToSection() {
     setDocumentError('');
@@ -817,6 +1192,15 @@ export default function App() {
     setLessonOrigin('lessons');
     if (window.location.pathname !== '/') {
       window.history.pushState(null, '', '/');
+    }
+  }
+
+  function navigateToHistory() {
+    setDocumentError('');
+    setActivePage('history');
+    setLessonOrigin('history');
+    if (window.location.pathname !== '/history') {
+      window.history.pushState(null, '', '/history');
     }
   }
 
@@ -889,6 +1273,21 @@ export default function App() {
         JSON.stringify(nextUploaded),
       );
       setUploadedLessons(nextUploaded);
+      const updated = nextUploaded.find((l) => l.id === lessonId);
+      if (updated) {
+        recordLessonChange(updated, { lesson: updated }, `Đã tải lên tệp mới "${newFile.name}"`, 'UPLOAD');
+      }
+    } else if (targetLesson) {
+      const updated = {
+        ...targetLesson,
+        fileId: storageKey,
+        fileName: newFile.name,
+        fileSize: newFile.size,
+        fileMime: newFile.type || '',
+        uploadedAt: nowIso,
+      };
+      setLessonEditsByLesson((current) => ({ ...current, [lessonId]: updated }));
+      recordLessonChange(updated, { lesson: updated }, `Đã tải lên tệp mới "${newFile.name}"`, 'UPLOAD');
     }
     showToast(`Đã cập nhật tệp '${newFile.name}'`);
   }
@@ -954,10 +1353,11 @@ export default function App() {
       [DELETED_MATERIALS_STORAGE_KEY, JSON.stringify(nextDeletedMaterials)],
     ];
 
+    const deletedSnapshot = buildLessonSnapshot(lesson);
+
     let restoreStorage;
     try {
       restoreStorage = persistLocalStorageUpdates(storageUpdates);
-      if (filesToDelete.length) await removeFilesLocally(filesToDelete);
       setUploadedLessons(nextUploadedLessons);
       setDeletedSampleLessonIds(nextDeletedSampleLessonIds);
       setPreparationsByLesson(nextPreparations);
@@ -972,6 +1372,14 @@ export default function App() {
         setActiveLessonId(remainingLessons[0]?.id || EMPTY_LESSON.id);
       }
       setLessonPendingDeletion(null);
+      const logRes = logActivity({
+        lessonId: lesson.id,
+        lessonTitle: lesson.title,
+        actionType: 'DELETE',
+        description: `Đã xóa giáo án "${lesson.title}"`,
+        details: deletedSnapshot ? { snapshot: deletedSnapshot } : null,
+      });
+      if (logRes.logs) setActivityLogs(logRes.logs);
       showToast('Đã xóa giáo án', 3000);
     } catch (error) {
       restoreStorage?.();
@@ -994,15 +1402,40 @@ export default function App() {
   }
 
   function togglePreparedMaterial(index) {
-    setPreparationsByLesson((current) => {
-      const currentItems = current[activeLesson.id] || [];
-      const nextItems = Array.from({ length: totalCount }, (_, itemIndex) =>
-        itemIndex === index
-          ? !Boolean(currentItems[itemIndex])
-          : Boolean(currentItems[itemIndex]),
-      );
-      return { ...current, [activeLesson.id]: nextItems };
-    });
+    const currentItems = preparationsByLesson[activeLesson.id] || [];
+    const nextItems = Array.from({ length: totalCount }, (_, itemIndex) =>
+      itemIndex === index
+        ? !Boolean(currentItems[itemIndex])
+        : Boolean(currentItems[itemIndex]),
+    );
+    const prevChecked = currentItems.slice(0, totalCount).filter(Boolean).length;
+    const nextChecked = nextItems.slice(0, totalCount).filter(Boolean).length;
+    const targetName = allMaterials[index]?.name || 'học liệu';
+
+    setPreparationsByLesson((current) => ({
+      ...current,
+      [activeLesson.id]: nextItems,
+    }));
+
+    const prevConfirm = reviewConfirmationsByLesson[activeLesson.id];
+    let nextConfirmOverride;
+    if (totalCount > 0 && nextChecked < totalCount && prevConfirm?.reviewed) {
+      nextConfirmOverride = { ...prevConfirm, reviewed: false, reviewedAt: null };
+      setReviewConfirmationsByLesson((current) => ({
+        ...current,
+        [activeLesson.id]: nextConfirmOverride,
+      }));
+    }
+
+    recordLessonChange(
+      activeLesson,
+      {
+        preparedItems: nextItems,
+        ...(nextConfirmOverride ? { reviewConfirmation: nextConfirmOverride } : {}),
+      },
+      `Đã cập nhật checklist từ ${prevChecked}/${totalCount} lên ${nextChecked}/${totalCount} (${targetName})`,
+      'CHECKLIST',
+    );
   }
 
   async function addManualMaterial({ name, type, file }) {
@@ -1039,20 +1472,27 @@ export default function App() {
       size: file ? file.size : 0,
       uploadedAt: file ? new Date().toISOString() : '',
     };
+    const nextManual = [...(manualMaterialsByLesson[activeLesson.id] || []), material];
+    const currentItems = preparationsByLesson[activeLesson.id] || [];
+    const alignedItems = Array.from({ length: totalCount }, (_, index) =>
+      Boolean(currentItems[index]),
+    );
+    const nextPrepared = [...alignedItems, Boolean(file)];
+
     setManualMaterialsByLesson((current) => ({
       ...current,
-      [activeLesson.id]: [...(current[activeLesson.id] || []), material],
+      [activeLesson.id]: nextManual,
     }));
-    setPreparationsByLesson((current) => {
-      const currentItems = current[activeLesson.id] || [];
-      const alignedItems = Array.from({ length: totalCount }, (_, index) =>
-        Boolean(currentItems[index]),
-      );
-      return {
-        ...current,
-        [activeLesson.id]: [...alignedItems, Boolean(file)],
-      };
-    });
+    setPreparationsByLesson((current) => ({
+      ...current,
+      [activeLesson.id]: nextPrepared,
+    }));
+    recordLessonChange(
+      activeLesson,
+      { manualMaterials: nextManual, preparedItems: nextPrepared },
+      `Đã thêm học liệu "${name}" vào checklist`,
+      'CHECKLIST',
+    );
     return true;
   }
 
@@ -1111,40 +1551,54 @@ export default function App() {
     setIsDeletingMaterial(true);
     setMaterialDeleteError('');
     try {
+      let nextAdded = addedMaterialsByLesson[lessonId] || [];
+      let nextManual = manualMaterialsByLesson[lessonId] || [];
+      let nextDeleted = deletedMaterialsByLesson[lessonId] || [];
+
       if (material.source === 'device') {
         await removeFilesLocally([resolvedId]);
+        nextAdded = nextAdded.filter((item) => String(item.id) !== String(resolvedId));
         setAddedMaterialsByLesson((current) => ({
           ...current,
-          [lessonId]: (current[lessonId] || []).filter(
-            (item) => String(item.id) !== String(resolvedId),
-          ),
+          [lessonId]: nextAdded,
         }));
       } else if (material.source === 'manual') {
         if (material.hasLocalFile) {
           await removeFilesLocally([resolvedId]);
         }
+        nextManual = nextManual.filter((item) => String(item.id) !== String(resolvedId));
         setManualMaterialsByLesson((current) => ({
           ...current,
-          [lessonId]: (current[lessonId] || []).filter(
-            (item) => String(item.id) !== String(resolvedId),
-          ),
+          [lessonId]: nextManual,
         }));
       } else {
+        nextDeleted = [...new Set([...nextDeleted, resolvedId])];
         setDeletedMaterialsByLesson((current) => ({
           ...current,
-          [lessonId]: [
-            ...new Set([...(current[lessonId] || []), resolvedId]),
-          ],
+          [lessonId]: nextDeleted,
         }));
       }
 
-      setPreparationsByLesson((current) => {
-        const currentItems = current[lessonId] || [];
-        const alignedItems = Array.from({ length: materialCount }, (_, index) =>
-          Boolean(currentItems[index]),
-        ).filter((_, index) => index !== materialIndex);
-        return { ...current, [lessonId]: alignedItems };
-      });
+      const currentItems = preparationsByLesson[lessonId] || [];
+      const nextPrepared = Array.from({ length: materialCount }, (_, index) =>
+        Boolean(currentItems[index]),
+      ).filter((_, index) => index !== materialIndex);
+      setPreparationsByLesson((current) => ({
+        ...current,
+        [lessonId]: nextPrepared,
+      }));
+
+      recordLessonChange(
+        activeLesson,
+        {
+          addedMaterials: nextAdded,
+          manualMaterials: nextManual,
+          deletedMaterialIds: nextDeleted,
+          preparedItems: nextPrepared,
+        },
+        `Đã xóa học liệu "${material.name}" khỏi checklist`,
+        'CHECKLIST',
+      );
 
       setMaterialPendingDeletion(null);
       showToast('Đã xóa học liệu');
@@ -1201,20 +1655,29 @@ export default function App() {
     setIsUploading(true);
     try {
       await saveFilesLocally(newMaterials);
+      const nextAdded = [
+        ...existingUploads,
+        ...newMaterials.map(({ metadata }) => metadata),
+      ];
+      const alignedItems = Array.from({ length: currentMaterialCount }, (_, index) =>
+        Boolean(preparationsByLesson[lessonId]?.[index]),
+      );
+      alignedItems.splice(insertionIndex, 0, ...newMaterials.map(() => true));
+
       setAddedMaterialsByLesson((current) => ({
         ...current,
-        [lessonId]: [
-          ...existingUploads,
-          ...newMaterials.map(({ metadata }) => metadata),
-        ],
+        [lessonId]: nextAdded,
       }));
-      setPreparationsByLesson((current) => {
-        const alignedItems = Array.from({ length: currentMaterialCount }, (_, index) =>
-          Boolean(current[lessonId]?.[index]),
-        );
-        alignedItems.splice(insertionIndex, 0, ...newMaterials.map(() => true));
-        return { ...current, [lessonId]: alignedItems };
-      });
+      setPreparationsByLesson((current) => ({
+        ...current,
+        [lessonId]: alignedItems,
+      }));
+      recordLessonChange(
+        targetLesson,
+        { addedMaterials: nextAdded, preparedItems: alignedItems },
+        `Đã tải lên ${newMaterials.length} học liệu mới`,
+        'CHECKLIST',
+      );
     } catch (error) {
       console.error('Không thể thêm học liệu:', error);
       setUploadError('Không thể lưu tệp trên thiết bị. Hãy thử lại hoặc chọn tệp nhỏ hơn.');
@@ -1238,9 +1701,10 @@ export default function App() {
       : 0;
   const isSampleLesson = sampleLessons.some((lesson) => lesson.id === activeLesson.id);
   const isListPage = activePage === 'lessons';
+  const isHistoryPage = activePage === 'history';
 
   const breadcrumbItems =
-    activePage === 'lessons'
+    activePage === 'lessons' || activePage === 'history'
       ? [
         {
           label: 'Không gian cá nhân',
@@ -1282,9 +1746,11 @@ export default function App() {
   const breadcrumbCurrentLabel =
     activePage === 'lessons'
       ? 'Giáo án của tôi'
-      : activePage === 'document'
-        ? 'Tài liệu'
-        : activeLesson.title;
+      : activePage === 'history'
+        ? 'Lịch sử thay đổi'
+        : activePage === 'document'
+          ? 'Tài liệu'
+          : activeLesson.title;
 
   const headerBackAction =
     activePage === 'review' || activePage === 'document'
@@ -1296,7 +1762,7 @@ export default function App() {
       : null;
 
   return (
-    <div className={`app-frame${isListPage || activePage === 'document' ? ' overview-mode' : ''}`}>
+    <div className={`app-frame${isListPage || isHistoryPage || activePage === 'document' ? ' overview-mode' : ''}`}>
       <aside className="sidebar">
         <a
           className="brand"
@@ -1318,11 +1784,12 @@ export default function App() {
           {navigation.map(({ id, label, icon: Icon }) => (
             <a
               className={`nav-link${activeSidebarId === id ? ' active' : ''}`}
-              href="/"
+              href={id === 'history' ? '/history' : '/'}
               key={id}
               onClick={(event) => {
                 event.preventDefault();
-                navigateToSection();
+                if (id === 'history') navigateToHistory();
+                else navigateToSection();
               }}
             >
               <Icon size={16} strokeWidth={1.8} />
@@ -1427,6 +1894,7 @@ export default function App() {
                       const completed = lessonPreparations.filter(Boolean).length;
                       const availableCount = lessonMaterials.filter(isMaterialAvailable).length;
                       const docHref = buildDocumentPath(lesson.id);
+                      const isLessonReviewed = Boolean(reviewConfirmationsByLesson[lesson.id]?.reviewed);
                       return (
                         <article className="sent-lesson-row" key={lesson.id}>
                           <a
@@ -1452,7 +1920,9 @@ export default function App() {
                             </span>
                           </a>
                           <div className="sent-lesson-actions">
-                            <span className="sent-lesson-status">Đã gửi rà soát</span>
+                            <span className={`sent-lesson-status ${isLessonReviewed ? 'is-reviewed' : 'is-unreviewed'}`}>
+                              {isLessonReviewed ? 'Đã được rà soát' : 'Chưa được rà soát lại'}
+                            </span>
                             <div className="sent-lesson-button-row">
                               <a
                                 href={docHref}
@@ -1492,6 +1962,13 @@ export default function App() {
                 </div>
               </section>
             </div>
+          ) : isHistoryPage ? (
+            <LessonHistoryPage
+              logs={activityLogs}
+              lessons={allLessons}
+              onRestoreDeletedLesson={handleRestoreDeletedLesson}
+              onOpenLesson={openLesson}
+            />
           ) : activePage === 'document' ? (
             <LessonDocumentPage
               lesson={activeLesson}
@@ -1508,6 +1985,13 @@ export default function App() {
                   <h1>Rà soát giáo án</h1>
                   <p>Sẵn sàng cho tiết dạy với một vài bước kiểm tra nhanh.</p>
                 </div>
+                <button
+                  type="button"
+                  className="edit-lesson-trigger"
+                  onClick={openEditLessonModal}
+                >
+                  <Pencil size={15} /> Chỉnh sửa giáo án
+                </button>
               </header>
 
               <section className="overview-card">
@@ -1526,7 +2010,6 @@ export default function App() {
                         {activeLesson.title}
                       </a>
                     </h2>
-                    <p>{activeLesson.description}</p>
                     {documentError && <p className="document-open-error" role="alert">{documentError}</p>}
                     {activeLesson.note && (
                       <p className="reviewer-note"><strong>Ghi chú cho người rà soát:</strong> {activeLesson.note}</p>
@@ -1583,12 +2066,74 @@ export default function App() {
                 </div>
               </div>
 
+              {(() => {
+                const objectiveOutline = (activeLesson.outline || []).find((item) =>
+                  /mục tiêu|yêu cầu cần đạt/i.test(item.title || ''),
+                );
+                const objectivesList = Array.isArray(activeLesson.objectives)
+                  ? activeLesson.objectives.filter(Boolean)
+                  : [];
+                const hasObjectiveContent =
+                  objectivesList.length > 0 ||
+                  Boolean(activeLesson.description?.trim()) ||
+                  Boolean(objectiveOutline?.detail?.trim());
+
+                return (
+                  <section
+                    className="review-data-card lesson-objectives-card"
+                    aria-labelledby="lesson-objectives-title"
+                  >
+                    <div className="review-data-heading">
+                      <span className="review-data-icon"><Target size={16} /></span>
+                      <h2 id="lesson-objectives-title">Mục tiêu bài học</h2>
+                    </div>
+                    {!hasObjectiveContent ? (
+                      <p className="review-data-empty">Chưa có thông tin mục tiêu bài học.</p>
+                    ) : (
+                      <div className="lesson-objectives-body">
+                        {objectivesList.length > 0 ? (
+                          <ul className="lesson-objectives-list">
+                            {objectivesList.map((item, idx) => (
+                              <li key={idx}>{item}</li>
+                            ))}
+                          </ul>
+                        ) : (
+                          activeLesson.description?.trim() && (
+                            <p className="lesson-objectives-summary">{activeLesson.description}</p>
+                          )
+                        )}
+                      </div>
+                    )}
+                  </section>
+                );
+              })()}
+
               <TeachingTimeEstimate
                 key={activeLesson.id}
                 estimate={activeLesson.timeEstimate}
                 plannedMinutes={getPlannedMinutes(activeLesson)}
                 periods={activeLesson.periods || 1}
                 minutesPerPeriod={getMinutesPerPeriod(activeLesson)}
+              />
+
+              <MaterialChecklist
+                lesson={activeLesson}
+                materials={allMaterials}
+                preparedItems={preparedItems}
+                checkedCount={checkedCount}
+                totalCount={totalCount}
+                progress={progress}
+                saveError={saveError}
+                metadataSaveError={metadataSaveError}
+                materialDeleteError={materialDeleteError}
+                onToggleMaterial={togglePreparedMaterial}
+                onAddManualMaterial={addManualMaterial}
+                onLoadMaterialFile={getFileLocally}
+                onOpenMaterial={handleOpenMaterialInNewTab}
+                isUploading={isUploading}
+                uploadError={uploadError}
+                deletingMaterialId={isDeletingMaterial ? materialPendingDeletion?.id : null}
+                onRequestDeleteMaterial={requestMaterialDeletion}
               />
 
               <footer className="main-disclaimer">
@@ -1612,24 +2157,138 @@ export default function App() {
       />
 
       {activePage === 'review' && (
-        <MaterialChecklist
+        <ReviewConfirmationRail
           lesson={activeLesson}
-          materials={allMaterials}
-          preparedItems={preparedItems}
+          isReviewed={Boolean(reviewConfirmationsByLesson[activeLesson.id]?.reviewed)}
+          reviewedAt={reviewConfirmationsByLesson[activeLesson.id]?.reviewedAt || null}
+          checkedDuration={Boolean(reviewConfirmationsByLesson[activeLesson.id]?.checkedDuration)}
+          checkedTeachingInfo={Boolean(
+            reviewConfirmationsByLesson[activeLesson.id]?.checkedTeachingInfo,
+          )}
+          checkedObjectives={Boolean(reviewConfirmationsByLesson[activeLesson.id]?.checkedObjectives)}
+          checkedMaterialsWhenEmpty={Boolean(
+            reviewConfirmationsByLesson[activeLesson.id]?.checkedMaterialsWhenEmpty,
+          )}
           checkedCount={checkedCount}
           totalCount={totalCount}
-          progress={progress}
-          saveError={saveError}
-          metadataSaveError={metadataSaveError}
-          materialDeleteError={materialDeleteError}
-          onToggleMaterial={togglePreparedMaterial}
-          onAddManualMaterial={addManualMaterial}
-          onLoadMaterialFile={getFileLocally}
-          onOpenMaterial={handleOpenMaterialInNewTab}
-          isUploading={isUploading}
-          uploadError={uploadError}
-          deletingMaterialId={isDeletingMaterial ? materialPendingDeletion?.id : null}
-          onRequestDeleteMaterial={requestMaterialDeletion}
+          onToggleTeachingInfo={() => {
+            const prev = reviewConfirmationsByLesson[activeLesson.id] || {};
+            const nextVal = !prev.checkedTeachingInfo;
+            const nextEntry = {
+              ...prev,
+              checkedTeachingInfo: nextVal,
+              reviewed: nextVal ? Boolean(prev.reviewed) : false,
+              reviewedAt: nextVal ? prev.reviewedAt || null : null,
+            };
+            setReviewConfirmationsByLesson((current) => ({
+              ...current,
+              [activeLesson.id]: nextEntry,
+            }));
+            recordLessonChange(
+              activeLesson,
+              { reviewConfirmation: nextEntry },
+              nextEntry.checkedTeachingInfo
+                ? 'Đã đánh dấu đã đủ thông tin giảng dạy'
+                : 'Đã bỏ đánh dấu đủ thông tin giảng dạy',
+              'REVIEW_STATUS',
+            );
+          }}
+          onToggleDuration={() => {
+            const prev = reviewConfirmationsByLesson[activeLesson.id] || {};
+            const nextVal = !prev.checkedDuration;
+            const nextEntry = {
+              ...prev,
+              checkedDuration: nextVal,
+              reviewed: nextVal ? Boolean(prev.reviewed) : false,
+              reviewedAt: nextVal ? prev.reviewedAt || null : null,
+            };
+            setReviewConfirmationsByLesson((current) => ({
+              ...current,
+              [activeLesson.id]: nextEntry,
+            }));
+            recordLessonChange(
+              activeLesson,
+              { reviewConfirmation: nextEntry },
+              nextEntry.checkedDuration
+                ? 'Đã đánh dấu đã rà soát thời lượng'
+                : 'Đã bỏ đánh dấu rà soát thời lượng',
+              'REVIEW_STATUS',
+            );
+          }}
+          onToggleObjectives={() => {
+            const prev = reviewConfirmationsByLesson[activeLesson.id] || {};
+            const nextVal = !prev.checkedObjectives;
+            const nextEntry = {
+              ...prev,
+              checkedObjectives: nextVal,
+              reviewed: nextVal ? Boolean(prev.reviewed) : false,
+              reviewedAt: nextVal ? prev.reviewedAt || null : null,
+            };
+            setReviewConfirmationsByLesson((current) => ({
+              ...current,
+              [activeLesson.id]: nextEntry,
+            }));
+            recordLessonChange(
+              activeLesson,
+              { reviewConfirmation: nextEntry },
+              nextEntry.checkedObjectives
+                ? 'Đã đánh dấu đã xem mục tiêu bài học'
+                : 'Đã bỏ đánh dấu đã xem mục tiêu bài học',
+              'REVIEW_STATUS',
+            );
+          }}
+          onToggleMaterialsWhenEmpty={() => {
+            const prev = reviewConfirmationsByLesson[activeLesson.id] || {};
+            const nextVal = !prev.checkedMaterialsWhenEmpty;
+            const nextEntry = {
+              ...prev,
+              checkedMaterialsWhenEmpty: nextVal,
+              reviewed: nextVal ? Boolean(prev.reviewed) : false,
+              reviewedAt: nextVal ? prev.reviewedAt || null : null,
+            };
+            setReviewConfirmationsByLesson((current) => ({
+              ...current,
+              [activeLesson.id]: nextEntry,
+            }));
+            recordLessonChange(
+              activeLesson,
+              { reviewConfirmation: nextEntry },
+              nextEntry.checkedMaterialsWhenEmpty
+                ? 'Đã đánh dấu đã chuẩn bị đủ học liệu'
+                : 'Đã bỏ đánh dấu chuẩn bị đủ học liệu',
+              'REVIEW_STATUS',
+            );
+          }}
+          onToggleReviewed={() => {
+            const prev = reviewConfirmationsByLesson[activeLesson.id] || {};
+            const allMaterialsReady =
+              totalCount > 0 ? checkedCount >= totalCount : Boolean(prev.checkedMaterialsWhenEmpty);
+            const canConfirm =
+              Boolean(prev.checkedObjectives) &&
+              Boolean(prev.checkedTeachingInfo) &&
+              Boolean(prev.checkedDuration) &&
+              allMaterialsReady;
+            if (!canConfirm) return;
+            const wasReviewed = Boolean(prev.reviewed);
+            const nextEntry = {
+              ...prev,
+              reviewed: !wasReviewed,
+              reviewedAt: !wasReviewed ? new Date().toISOString() : null,
+            };
+            setReviewConfirmationsByLesson((current) => ({
+              ...current,
+              [activeLesson.id]: nextEntry,
+            }));
+            recordLessonChange(
+              activeLesson,
+              { reviewConfirmation: nextEntry },
+              !wasReviewed
+                ? `Đã xác nhận "Đã kiểm tra" cho giáo án "${activeLesson.title}"`
+                : `Đã chuyển trạng thái giáo án "${activeLesson.title}" về "Chưa kiểm tra"`,
+              'REVIEW_STATUS',
+            );
+          }}
+          saveError={reviewConfirmationSaveError}
         />
       )}
 
@@ -1904,6 +2563,155 @@ export default function App() {
                     : isSubmittingNewLesson
                       ? 'Đang lưu...'
                       : 'Gửi rà soát'}
+                </button>
+              </footer>
+            </form>
+          </section>
+        </div>
+      )}
+
+      {isEditLessonModalOpen && (
+        <div
+          className="modal-backdrop"
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget) {
+              setIsEditLessonModalOpen(false);
+            }
+          }}
+        >
+          <section
+            className="new-lesson-modal"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="edit-lesson-modal-title"
+          >
+            <header className="new-lesson-modal-heading">
+              <div>
+                <span className="section-index">CHỈNH SỬA GIÁO ÁN</span>
+                <h2 id="edit-lesson-modal-title">Cập nhật thông tin giáo án</h2>
+                <p>Mỗi lần lưu sẽ tự động tạo một phiên bản mới trong Lịch sử thay đổi.</p>
+              </div>
+              <button
+                type="button"
+                className="modal-close-button"
+                aria-label="Đóng cửa sổ"
+                onClick={() => setIsEditLessonModalOpen(false)}
+              >
+                <X size={18} />
+              </button>
+            </header>
+
+            <form className="new-lesson-form" onSubmit={submitEditLesson}>
+              <label className="form-field">
+                <span>Tên giáo án <b>*</b></span>
+                <input
+                  type="text"
+                  value={editLessonForm.title}
+                  onChange={(e) =>
+                    setEditLessonForm((cur) => ({ ...cur, title: e.target.value }))
+                  }
+                  required
+                />
+              </label>
+
+              <div className="form-grid-two">
+                <label className="form-field">
+                  <span>Môn học</span>
+                  <select
+                    value={editLessonForm.subject}
+                    onChange={(e) =>
+                      setEditLessonForm((cur) => ({ ...cur, subject: e.target.value }))
+                    }
+                  >
+                    <option value="">Chọn môn học</option>
+                    {SUBJECT_OPTIONS.map((subj) => (
+                      <option key={subj} value={subj}>{subj}</option>
+                    ))}
+                  </select>
+                </label>
+
+                <label className="form-field">
+                  <span>Lớp</span>
+                  <select
+                    value={editLessonForm.grade}
+                    onChange={(e) =>
+                      setEditLessonForm((cur) => ({ ...cur, grade: e.target.value }))
+                    }
+                  >
+                    <option value="">Chọn lớp</option>
+                    {Array.from({ length: 12 }, (_, idx) => String(idx + 1)).map((g) => (
+                      <option key={g} value={g}>Lớp {g}</option>
+                    ))}
+                  </select>
+                </label>
+              </div>
+
+              <div className="form-grid-two">
+                <label className="form-field">
+                  <span>Số tiết</span>
+                  <input
+                    type="number"
+                    min={1}
+                    max={10}
+                    value={editLessonForm.periods}
+                    onChange={(e) =>
+                      setEditLessonForm((cur) => ({ ...cur, periods: e.target.value }))
+                    }
+                  />
+                </label>
+
+                <label className="form-field">
+                  <span>Phút mỗi tiết</span>
+                  <input
+                    type="number"
+                    min={1}
+                    max={120}
+                    value={editLessonForm.minutesPerPeriod}
+                    onChange={(e) =>
+                      setEditLessonForm((cur) => ({ ...cur, minutesPerPeriod: e.target.value }))
+                    }
+                  />
+                </label>
+              </div>
+
+              <label className="form-field">
+                <span>Mục tiêu bài học</span>
+                <textarea
+                  rows={3}
+                  value={editLessonForm.description}
+                  onChange={(e) =>
+                    setEditLessonForm((cur) => ({ ...cur, description: e.target.value }))
+                  }
+                  placeholder="Nhập mục tiêu kiến thức, năng lực, phẩm chất..."
+                />
+              </label>
+
+              <label className="form-field">
+                <span>Ghi chú cho người rà soát</span>
+                <textarea
+                  rows={2}
+                  value={editLessonForm.note}
+                  onChange={(e) =>
+                    setEditLessonForm((cur) => ({ ...cur, note: e.target.value }))
+                  }
+                  placeholder="Nhập ghi chú nếu có..."
+                />
+              </label>
+
+              <footer className="new-lesson-modal-actions">
+                <button
+                  type="button"
+                  className="secondary-button"
+                  onClick={() => setIsEditLessonModalOpen(false)}
+                >
+                  Hủy
+                </button>
+                <button
+                  type="submit"
+                  className="primary-button"
+                  disabled={!editLessonForm.title.trim()}
+                >
+                  <Check size={15} /> Lưu thay đổi
                 </button>
               </footer>
             </form>
