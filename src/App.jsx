@@ -274,7 +274,7 @@ function getMinutesPerPeriod(lesson) {
 function formatLessonPeriodInfo(lesson) {
   const periods = getPeriodCount(lesson);
   const minutesPerPeriod = getMinutesPerPeriod(lesson);
-  if (periods === 1) return `1 tiết · ${minutesPerPeriod} phút`;
+  if (periods === 1) return `1 tiết × ${minutesPerPeriod} phút`;
   return `${periods} tiết × ${minutesPerPeriod} phút`;
 }
 
@@ -875,13 +875,13 @@ export default function App() {
       const nextUploaded = uploadedLessons.map((l) =>
         l.id === lessonId
           ? {
-              ...l,
-              fileId: storageKey,
-              fileName: newFile.name,
-              fileSize: newFile.size,
-              fileMime: newFile.type || '',
-              uploadedAt: nowIso,
-            }
+            ...l,
+            fileId: storageKey,
+            fileName: newFile.name,
+            fileSize: newFile.size,
+            fileMime: newFile.type || '',
+            uploadedAt: nowIso,
+          }
           : l,
       );
       window.localStorage.setItem(
@@ -1242,42 +1242,42 @@ export default function App() {
   const breadcrumbItems =
     activePage === 'lessons'
       ? [
+        {
+          label: 'Không gian cá nhân',
+          href: '/',
+          onClick: () => navigateToSection(),
+        },
+      ]
+      : activePage === 'document'
+        ? [
           {
             label: 'Không gian cá nhân',
             href: '/',
             onClick: () => navigateToSection(),
           },
+          {
+            label: 'Giáo án của tôi',
+            href: '/',
+            onClick: () => navigateToSection(),
+          },
+          {
+            label: activeLesson.title,
+            href: buildReadinessPath(activeLesson.id),
+            onClick: () => openLesson(activeLesson.id),
+          },
         ]
-      : activePage === 'document'
-        ? [
-            {
-              label: 'Không gian cá nhân',
-              href: '/',
-              onClick: () => navigateToSection(),
-            },
-            {
-              label: 'Giáo án của tôi',
-              href: '/',
-              onClick: () => navigateToSection(),
-            },
-            {
-              label: activeLesson.title,
-              href: buildReadinessPath(activeLesson.id),
-              onClick: () => openLesson(activeLesson.id),
-            },
-          ]
         : [
-            {
-              label: 'Không gian cá nhân',
-              href: '/',
-              onClick: () => navigateToSection(),
-            },
-            {
-              label: 'Giáo án của tôi',
-              href: '/',
-              onClick: () => navigateToSection(),
-            },
-          ];
+          {
+            label: 'Không gian cá nhân',
+            href: '/',
+            onClick: () => navigateToSection(),
+          },
+          {
+            label: 'Giáo án của tôi',
+            href: '/',
+            onClick: () => navigateToSection(),
+          },
+        ];
 
   const breadcrumbCurrentLabel =
     activePage === 'lessons'
@@ -1289,10 +1289,10 @@ export default function App() {
   const headerBackAction =
     activePage === 'review' || activePage === 'document'
       ? {
-          label: 'Quay lại Giáo án của tôi',
-          href: '/',
-          onClick: () => navigateToSection(),
-        }
+        label: 'Quay lại Giáo án của tôi',
+        href: '/',
+        onClick: () => navigateToSection(),
+      }
       : null;
 
   return (
@@ -1447,7 +1447,6 @@ export default function App() {
                               <strong title={lesson.title}>{lesson.title}</strong>
                               <span className="sent-lesson-meta">
                                 <span className="sent-lesson-meta-item"><Clock3 size={13} /> {formatLessonPeriodInfo(lesson)}</span>
-                                <span className="sent-lesson-meta-item"><PackageCheck size={13} /> {availableCount}/{lessonMaterials.length} mẫu có sẵn</span>
                                 <span className="sent-lesson-meta-item"><ClipboardCheck size={13} /> {completed}/{lessonMaterials.length} đã chuẩn bị</span>
                               </span>
                             </span>
@@ -1494,7 +1493,7 @@ export default function App() {
               </section>
             </div>
           ) : activePage === 'document' ? (
-              <LessonDocumentPage
+            <LessonDocumentPage
               lesson={activeLesson}
               origin={lessonOrigin}
               onLoadFile={() => loadLessonDocumentFile(activeLesson.id)}
@@ -1528,47 +1527,6 @@ export default function App() {
                       </a>
                     </h2>
                     <p>{activeLesson.description}</p>
-                    {activeLesson.fileId && (
-                      <div className="uploaded-lesson-file">
-                        <FileText size={14} />
-                        <a
-                          href={buildDocumentPath(activeLesson.id, lessonOrigin)}
-                          className="uploaded-file-name-link"
-                          onClick={(event) => {
-                            if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
-                            event.preventDefault();
-                            openLessonDocument(activeLesson.id, lessonOrigin);
-                          }}
-                        >
-                          <strong>{activeLesson.fileName}</strong>
-                          <small>{formatFileSize(activeLesson.fileSize)}</small>
-                        </a>
-                        <a
-                          href={buildDocumentPath(activeLesson.id, lessonOrigin)}
-                          className="sent-document-action review-document-action"
-                          onClick={(event) => {
-                            if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
-                            event.preventDefault();
-                            openLessonDocument(activeLesson.id, lessonOrigin);
-                          }}
-                        >
-                          <Eye size={14} /> Xem tài liệu đã gửi
-                        </a>
-                      </div>
-                    )}
-                    {activeLesson.documentUrl && (
-                      <div className="uploaded-lesson-file">
-                        <FileText size={14} />
-                        <span><strong>Tài liệu gốc đã gửi</strong><small>PDF · lưu trong ứng dụng</small></span>
-                        <button
-                          type="button"
-                          className="sent-document-action review-document-action"
-                          onClick={openSubmittedDocument}
-                        >
-                          <Eye size={14} /> Xem tài liệu đã gửi
-                        </button>
-                      </div>
-                    )}
                     {documentError && <p className="document-open-error" role="alert">{documentError}</p>}
                     {activeLesson.note && (
                       <p className="reviewer-note"><strong>Ghi chú cho người rà soát:</strong> {activeLesson.note}</p>
