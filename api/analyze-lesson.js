@@ -1,4 +1,4 @@
-const MAX_EXTRACTED_CHARS = 12000;
+const MAX_EXTRACTED_CHARS = 40000;
 
 const SYSTEM_INSTRUCTION = `Tóm tắt nhanh giáo án trong <giao_an>...</giao_an> thành JSON ngắn gọn theo schema.
 Quy tắc:

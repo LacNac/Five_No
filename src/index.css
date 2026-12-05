@@ -5579,3 +5579,323 @@ button {
   color: var(--success-icon);
   flex: none;
 }
+
+/* LessonMeta & Schedule Badges */
+.lesson-meta-inline {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+}
+
+.lesson-meta-sep {
+  color: #9ca3af;
+}
+
+.lesson-schedule-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-size: var(--text-caption);
+  font-weight: 600;
+  line-height: 1.35;
+}
+
+.lesson-schedule-badge.is-today {
+  background: var(--brand-primary-soft);
+  border: 1px solid var(--brand-primary-border);
+  color: var(--brand-primary-strong);
+}
+
+.lesson-schedule-badge.is-overdue {
+  background: var(--warning-bg);
+  border: 1px solid var(--warning-border);
+  color: var(--warning-text);
+}
+
+/* ScheduleFields in Modals */
+.schedule-fields-group {
+  display: grid;
+  gap: 8px;
+}
+
+.schedule-input-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.schedule-input-wrap input[type='text'] {
+  width: 100%;
+  padding-right: 54px;
+}
+
+.schedule-clear-btn,
+.schedule-picker-trigger {
+  position: absolute;
+  right: 8px;
+  display: grid;
+  place-items: center;
+  min-height: 28px;
+  width: 28px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+
+.schedule-clear-btn {
+  right: 34px;
+}
+
+.schedule-clear-btn:hover,
+.schedule-picker-trigger:hover {
+  background: #edf0f7;
+  color: var(--text-primary);
+}
+
+.visually-hidden-date-picker {
+  position: absolute;
+  right: 8px;
+  width: 28px;
+  height: 28px;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.schedule-week-suggest-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 28px;
+  margin-top: 4px;
+  padding: 4px 9px;
+  border: 1px solid var(--brand-primary-border);
+  border-radius: 6px;
+  background: var(--brand-primary-soft);
+  color: var(--brand-primary-strong);
+  font-size: var(--text-caption);
+  cursor: pointer;
+  justify-self: start;
+}
+
+.schedule-mismatch-warning {
+  display: flex;
+  align-items: flex-start;
+  gap: 7px;
+  margin: 0;
+  padding: 8px 10px;
+  border: 1px solid var(--warning-border);
+  border-radius: 7px;
+  background: var(--warning-bg);
+  color: var(--warning-text);
+  font-size: var(--text-caption);
+  line-height: 1.45;
+}
+
+.schedule-mismatch-warning svg {
+  flex: none;
+  margin-top: 2px;
+  color: var(--warning-icon);
+}
+
+.file-schedule-suggestion {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 12px;
+  border: 1px solid var(--brand-primary-border);
+  border-radius: 8px;
+  background: var(--brand-primary-soft);
+  color: var(--brand-primary-strong);
+  font-size: var(--text-small);
+}
+
+/* Lesson List Filters & Sorting */
+.school-year-setting-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 40px;
+  padding: 8px 12px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 8px;
+  background: #fff;
+  color: var(--text-secondary);
+  font-size: var(--text-small);
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.school-year-setting-btn:hover {
+  background: var(--surface-info);
+}
+
+.lesson-filters-wrap {
+  display: grid;
+  gap: 10px;
+}
+
+.lesson-filters-main-row {
+  display: grid;
+  grid-template-columns: minmax(180px, 1.4fr) minmax(130px, 0.8fr) auto minmax(150px, 0.9fr);
+  gap: 10px;
+  align-items: stretch;
+}
+
+.lesson-filters-main-row .lesson-search {
+  margin: 0;
+  min-height: 42px;
+}
+
+.lesson-filter-select {
+  min-height: 42px;
+  padding: 8px 10px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 8px;
+  background: #fff;
+  color: var(--text-primary);
+  font-size: var(--text-small);
+  min-width: 0;
+}
+
+.lesson-date-range-group {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.lesson-date-range-field {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 42px;
+  padding: 4px 8px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 8px;
+  background: #fff;
+  font-size: var(--text-caption);
+  color: var(--text-muted);
+}
+
+.lesson-date-range-field input[type='date'] {
+  border: 0;
+  background: transparent;
+  color: var(--text-primary);
+  font-size: var(--text-small);
+  outline: none;
+  min-width: 0;
+}
+
+.lesson-date-vi-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.lesson-date-vi-wrap input[type='text'] {
+  width: 96px;
+  min-width: 0;
+  border: 0;
+  background: transparent;
+  color: var(--text-primary);
+  font-size: var(--text-small);
+  outline: none;
+}
+
+.lesson-date-vi-btn {
+  display: grid;
+  place-items: center;
+  min-height: 26px;
+  width: 24px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+
+.lesson-date-vi-btn:hover {
+  background: #edf0f7;
+  color: var(--text-primary);
+}
+
+.lesson-filter-chips-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 7px;
+}
+
+.filter-chip {
+  min-height: 32px;
+  padding: 5px 11px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 999px;
+  background: #fff;
+  color: var(--text-secondary);
+  font-size: var(--text-caption);
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.filter-chip:hover {
+  background: var(--surface-info);
+}
+
+.filter-chip.active {
+  border-color: var(--brand-primary);
+  background: var(--brand-primary-soft);
+  color: var(--brand-primary-strong);
+  font-weight: 600;
+}
+
+.filter-clear-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 32px;
+  padding: 5px 10px;
+  border: 1px solid #fca5a5;
+  border-radius: 999px;
+  background: #fef2f2;
+  color: #b91c1c;
+  font-size: var(--text-caption);
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.lesson-search-empty-box {
+  display: grid;
+  justify-items: center;
+  gap: 10px;
+  padding: 24px 16px;
+}
+
+@media (max-width: 1020px) {
+  .lesson-filters-main-row {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .lesson-date-range-group {
+    grid-column: 1 / -1;
+    flex-wrap: wrap;
+  }
+}
+
+@media (max-width: 620px) {
+  .lesson-filters-main-row {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .lesson-date-range-field {
+    flex: 1 1 140px;
+  }
+}

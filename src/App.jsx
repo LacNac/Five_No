@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import {
   BookOpen,
+  Calendar,
   Check,
   CheckCircle2,
   Circle,
@@ -28,10 +29,28 @@ import ConfirmDeleteDialog from './components/ConfirmDeleteDialog.jsx';
 import AppHeader from './components/AppHeader.jsx';
 import LessonDocumentPage from './components/LessonDocumentPage.jsx';
 import LessonHistoryPage from './components/LessonHistoryPage.jsx';
+import LessonMeta from './components/LessonMeta.jsx';
+import ScheduleFields from './components/ScheduleFields.jsx';
+import DateInputVi from './components/DateInputVi.jsx';
 import { matchesAllKeywords } from './utils/text.js';
 import { openMaterialInNewTab } from './utils/openMaterialTab.js';
 import { extractTextFromLessonFile } from './utils/extractDocumentText.js';
 import { isMaterialInLesson } from './utils/materialAvailability.js';
+import {
+  formatIsoToDisplay,
+  getNextWeekRange,
+  getThisMonthRange,
+  getTodayIsoLocal,
+  getWeekRangeMondayToSunday,
+  isValidIsoDate,
+  normalizeStoredDate,
+  normalizeStoredWeek,
+  parseUserDateInput,
+  readSchoolYearStartDate,
+  saveSchoolYearStartDate,
+  suggestScheduleFromText,
+  validateWeekInput,
+} from './utils/lessonSchedule.js';
 import { analyzeLessonWithGemini } from './services/geminiClient.js';
 import {
   getActivityLogs,
@@ -242,6 +261,8 @@ function readSavedUserLessons() {
         minutesPerPeriod,
         duration: periods * minutesPerPeriod,
         plannedMinutes: periods * minutesPerPeriod,
+        week: normalizeStoredWeek(lesson.week),
+        teachingDate: normalizeStoredDate(lesson.teachingDate),
       };
     });
   } catch (error) {
@@ -430,6 +451,10 @@ function validateNewLessonForm(form, file) {
   if (!/^\d+$/.test(String(form.minutesPerPeriod)) || !Number.isInteger(minutesPerPeriod) || minutesPerPeriod < 1 || minutesPerPeriod > 120) {
     errors.minutesPerPeriod = 'Thời lượng mỗi tiết phải từ 1 đến 120 phút';
   }
+  const weekCheck = validateWeekInput(form.week);
+  if (!weekCheck.ok) errors.week = weekCheck.error;
+  const dateCheck = parseUserDateInput(form.teachingDateInput);
+  if (!dateCheck.ok) errors.teachingDate = dateCheck.error;
   return errors;
 }
 
@@ -439,22 +464,65 @@ function formatFileSize(bytes) {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
+function parseListFiltersFromSearch(search = '') {
+  const params = new URLSearchParams(search);
+  const rawWeek = params.get('week') || 'all';
+  const week =
+    rawWeek === 'none' || (/^\d+$/.test(rawWeek) && Number(rawWeek) >= 1 && Number(rawWeek) <= 35)
+      ? rawWeek
+      : 'all';
+  const rawDateFrom = params.get('dateFrom') || '';
+  const rawDateTo = params.get('dateTo') || '';
+  const dateFrom = isValidIsoDate(rawDateFrom) ? rawDateFrom : '';
+  const dateTo = isValidIsoDate(rawDateTo) ? rawDateTo : '';
+  const dateMissing = params.get('dateMissing') === '1';
+  const rawSort = params.get('sort') || 'newest';
+  const sort = ['newest', 'teachingDate', 'week'].includes(rawSort) ? rawSort : 'newest';
+  return { week, dateFrom, dateTo, dateMissing, sort, quickChip: '' };
+}
+
+function buildLessonsListUrl(filters) {
+  const params = new URLSearchParams();
+  if (filters.week && filters.week !== 'all') params.set('week', filters.week);
+  if (!filters.dateMissing) {
+    if (filters.dateFrom && (!filters.dateTo || filters.dateFrom <= filters.dateTo)) {
+      params.set('dateFrom', filters.dateFrom);
+    }
+    if (filters.dateTo && (!filters.dateFrom || filters.dateFrom <= filters.dateTo)) {
+      params.set('dateTo', filters.dateTo);
+    }
+  } else {
+    params.set('dateMissing', '1');
+  }
+  if (filters.sort && filters.sort !== 'newest') params.set('sort', filters.sort);
+  const qs = params.toString();
+  return qs ? `/?${qs}` : '/';
+}
+
 function parseRouteFromLocation() {
   if (typeof window === 'undefined') {
-    return { page: 'lessons', from: 'lessons', lessonId: null };
+    return {
+      page: 'lessons',
+      from: 'lessons',
+      lessonId: null,
+      listFilters: parseListFiltersFromSearch(''),
+    };
   }
-  const { pathname } = window.location;
+  const { pathname, search } = window.location;
+  const params = new URLSearchParams(search);
+  const fromParam = params.get('from') === 'overview' ? 'overview' : 'lessons';
 
   if (/^\/history\/?$/.test(pathname)) {
-    return { page: 'history', from: 'history', lessonId: null };
+    return { page: 'history', from: 'history', lessonId: null, listFilters: null };
   }
 
   const docMatch = pathname.match(/^\/lessons\/([^/]+)\/document\/?$/);
   if (docMatch) {
     return {
       page: 'document',
-      from: 'lessons',
+      from: fromParam,
       lessonId: decodeURIComponent(docMatch[1]),
+      listFilters: null,
     };
   }
 
@@ -462,11 +530,17 @@ function parseRouteFromLocation() {
   if (match) {
     return {
       page: 'review',
-      from: 'lessons',
+      from: fromParam,
       lessonId: decodeURIComponent(match[1]),
+      listFilters: null,
     };
   }
-  return { page: 'lessons', from: 'lessons', lessonId: null };
+  return {
+    page: 'lessons',
+    from: 'lessons',
+    lessonId: null,
+    listFilters: parseListFiltersFromSearch(search),
+  };
 }
 
 function buildReadinessPath(lessonId) {
@@ -508,6 +582,15 @@ export default function App() {
   const [isDeletingLesson, setIsDeletingLesson] = useState(false);
   const [lessonSearchQuery, setLessonSearchQuery] = useState('');
   const [debouncedSearchQuery, setDebouncedSearchQuery] = useState('');
+  const [listFilters, setListFilters] = useState(
+    () => initialRoute.listFilters || parseListFiltersFromSearch(''),
+  );
+  const [dateFilterError, setDateFilterError] = useState('');
+  const [schoolYearStartDate, setSchoolYearStartDate] = useState(readSchoolYearStartDate);
+  const [isSchoolYearModalOpen, setIsSchoolYearModalOpen] = useState(false);
+  const [schoolYearInput, setSchoolYearInput] = useState('');
+  const [schoolYearError, setSchoolYearError] = useState('');
+  const [fileScheduleSuggestion, setFileScheduleSuggestion] = useState(null);
 
   useEffect(() => {
     if (!lessonSearchQuery.trim()) {
@@ -529,9 +612,12 @@ export default function App() {
     grade: '',
     periods: '1',
     minutesPerPeriod: '45',
+    week: '',
+    teachingDateInput: '',
     description: '',
     note: '',
   });
+  const [editLessonErrors, setEditLessonErrors] = useState({});
   const [newLessonFile, setNewLessonFile] = useState(null);
   const [newLessonForm, setNewLessonForm] = useState({
     subject: '',
@@ -539,6 +625,8 @@ export default function App() {
     title: '',
     periods: '1',
     minutesPerPeriod: '45',
+    week: '',
+    teachingDateInput: '',
     note: '',
   });
   const [newLessonErrors, setNewLessonErrors] = useState({});
@@ -560,28 +648,97 @@ export default function App() {
   ].map((lesson) =>
     lessonEditsByLesson[lesson.id] ? { ...lesson, ...lessonEditsByLesson[lesson.id] } : lesson,
   );
-  const filteredLessons = allLessons.filter((lesson) => {
-    if (!debouncedSearchQuery.trim()) return true;
-    const hiddenMaterialIds = new Set(deletedMaterialsByLesson[lesson.id] || []);
-    const lessonMaterials = [
-      ...(lesson.materials || []).filter((material) => !hiddenMaterialIds.has(material.id)),
-      ...(addedMaterialsByLesson[lesson.id] || []),
-      ...(manualMaterialsByLesson[lesson.id] || []),
-    ];
-    const materialSearchText = lessonMaterials
-      .map((material) => `${material.name || ''} ${material.type || ''}`)
-      .join(' ');
-    const searchableText = [
-      lesson.title,
-      lesson.subject,
-      lesson.grade ? `Lớp ${lesson.grade}` : '',
-      lesson.grade,
-      materialSearchText,
-    ]
-      .filter(Boolean)
-      .join(' ');
-    return matchesAllKeywords(searchableText, debouncedSearchQuery);
-  });
+
+  const availableWeekCounts = (() => {
+    const counts = new Map();
+    allLessons.forEach((lesson) => {
+      const w = normalizeStoredWeek(lesson.week);
+      if (w !== null) counts.set(w, (counts.get(w) || 0) + 1);
+    });
+    return Array.from(counts.entries())
+      .sort((a, b) => a[0] - b[0])
+      .map(([week, count]) => ({ week, count }));
+  })();
+
+  const dateRangeInvalid = Boolean(
+    !listFilters.dateMissing &&
+      listFilters.dateFrom &&
+      listFilters.dateTo &&
+      listFilters.dateFrom > listFilters.dateTo,
+  );
+
+  const filteredLessons = allLessons
+    .filter((lesson) => {
+      if (debouncedSearchQuery.trim()) {
+        const hiddenMaterialIds = new Set(deletedMaterialsByLesson[lesson.id] || []);
+        const lessonMaterials = [
+          ...(lesson.materials || []).filter((material) => !hiddenMaterialIds.has(material.id)),
+          ...(addedMaterialsByLesson[lesson.id] || []),
+          ...(manualMaterialsByLesson[lesson.id] || []),
+        ];
+        const materialSearchText = lessonMaterials
+          .map((material) => `${material.name || ''} ${material.type || ''}`)
+          .join(' ');
+        const searchableText = [
+          lesson.title,
+          lesson.subject,
+          lesson.grade ? `Lớp ${lesson.grade}` : '',
+          lesson.grade,
+          materialSearchText,
+        ]
+          .filter(Boolean)
+          .join(' ');
+        if (!matchesAllKeywords(searchableText, debouncedSearchQuery)) return false;
+      }
+
+      const lessonWeek = normalizeStoredWeek(lesson.week);
+      if (listFilters.week === 'none') {
+        if (lessonWeek !== null) return false;
+      } else if (listFilters.week !== 'all') {
+        if (lessonWeek !== Number(listFilters.week)) return false;
+      }
+
+      const lessonDate = normalizeStoredDate(lesson.teachingDate);
+      if (listFilters.dateMissing) {
+        if (lessonDate !== null) return false;
+      } else if (!dateRangeInvalid) {
+        if (listFilters.dateFrom) {
+          if (!lessonDate || lessonDate < listFilters.dateFrom) return false;
+        }
+        if (listFilters.dateTo) {
+          if (!lessonDate || lessonDate > listFilters.dateTo) return false;
+        }
+      }
+
+      return true;
+    })
+    .map((lesson, idx) => ({ lesson, idx }))
+    .sort((a, b) => {
+      if (listFilters.sort === 'teachingDate') {
+        const da = normalizeStoredDate(a.lesson.teachingDate);
+        const db = normalizeStoredDate(b.lesson.teachingDate);
+        if (da && db) {
+          if (da !== db) return da < db ? -1 : 1;
+          return a.idx - b.idx;
+        }
+        if (da && !db) return -1;
+        if (!da && db) return 1;
+        return a.idx - b.idx;
+      }
+      if (listFilters.sort === 'week') {
+        const wa = normalizeStoredWeek(a.lesson.week);
+        const wb = normalizeStoredWeek(b.lesson.week);
+        if (wa !== null && wb !== null) {
+          if (wa !== wb) return wa - wb;
+          return a.idx - b.idx;
+        }
+        if (wa !== null && wb === null) return -1;
+        if (wa === null && wb !== null) return 1;
+        return a.idx - b.idx;
+      }
+      return a.idx - b.idx;
+    })
+    .map(({ lesson }) => lesson);
   const activeLesson = allLessons.find((lesson) => lesson.id === activeLessonId) || allLessons[0] || EMPTY_LESSON;
   const addedMaterials = addedMaterialsByLesson[activeLesson.id] || [];
   const manualMaterials = manualMaterialsByLesson[activeLesson.id] || [];
@@ -668,14 +825,33 @@ export default function App() {
   );
 
   useEffect(() => {
+    if (activePage !== 'lessons') return;
+    const targetUrl = buildLessonsListUrl(listFilters);
+    const currentUrl = `${window.location.pathname}${window.location.search}`;
+    if (currentUrl !== targetUrl) {
+      window.history.replaceState(null, '', targetUrl);
+    }
+  }, [activePage, listFilters]);
+
+  useEffect(() => {
     setDocumentError('');
   }, [activeLesson.id]);
 
   function openNewLessonModal() {
-    setNewLessonForm({ subject: '', grade: '', title: '', periods: '1', minutesPerPeriod: '45', note: '' });
+    setNewLessonForm({
+      subject: '',
+      grade: '',
+      title: '',
+      periods: '1',
+      minutesPerPeriod: '45',
+      week: '',
+      teachingDateInput: '',
+      note: '',
+    });
     setNewLessonFile(null);
     setNewLessonErrors({});
     setNewLessonSubmitError('');
+    setFileScheduleSuggestion(null);
     setIsNewLessonModalOpen(true);
   }
 
@@ -684,19 +860,22 @@ export default function App() {
       if (value !== '' && !/^\d+$/.test(value)) return;
     }
     setNewLessonForm((current) => ({ ...current, [field]: value }));
-    setNewLessonErrors((current) => ({ ...current, [field]: '' }));
+    const errKey = field === 'teachingDateInput' ? 'teachingDate' : field;
+    setNewLessonErrors((current) => ({ ...current, [errKey]: '' }));
     setNewLessonSubmitError('');
   }
 
   function validateNewLessonField(field) {
     const errors = validateNewLessonForm(newLessonForm, newLessonFile);
-    setNewLessonErrors((current) => ({ ...current, [field]: errors[field] || '' }));
+    const errKey = field === 'teachingDateInput' ? 'teachingDate' : field;
+    setNewLessonErrors((current) => ({ ...current, [errKey]: errors[errKey] || '' }));
   }
 
   async function handleNewLessonFile(file) {
     const fileError = getLessonFileError(file);
     setNewLessonErrors((current) => ({ ...current, file: fileError }));
     setNewLessonSubmitError('');
+    setFileScheduleSuggestion(null);
     if (fileError || !file) {
       setNewLessonFile(null);
       return;
@@ -709,7 +888,7 @@ export default function App() {
       title: current.title || fallbackTitle,
     }));
 
-    // Ưu tiên trích dòng tiêu đề đầu tiên từ nội dung tệp nếu có thể
+    // Ưu tiên trích dòng tiêu đề đầu tiên và gợi ý Tuần/Ngày từ nội dung tệp
     try {
       const text = await extractTextFromLessonFile(file);
       const firstLine = (text || '')
@@ -725,8 +904,15 @@ export default function App() {
               : current.title,
         }));
       }
+      const suggestion = suggestScheduleFromText(file.name, text);
+      if (suggestion.suggestedWeek !== null || suggestion.suggestedDate !== null) {
+        setFileScheduleSuggestion(suggestion);
+      }
     } catch {
-      // Giữ tên tệp đã làm đẹp nếu không trích được văn bản
+      const suggestion = suggestScheduleFromText(file.name, '');
+      if (suggestion.suggestedWeek !== null || suggestion.suggestedDate !== null) {
+        setFileScheduleSuggestion(suggestion);
+      }
     }
   }
 
@@ -746,6 +932,8 @@ export default function App() {
     const fileId = `lesson-file-${lessonId}`;
     const periods = Number(newLessonForm.periods);
     const minutesPerPeriod = Number(newLessonForm.minutesPerPeriod);
+    const weekCheck = validateWeekInput(newLessonForm.week);
+    const dateCheck = parseUserDateInput(newLessonForm.teachingDateInput);
 
     setIsSubmittingNewLesson(true);
     setIsAnalyzingAi(true);
@@ -782,6 +970,8 @@ export default function App() {
       minutesPerPeriod,
       duration: periods * minutesPerPeriod,
       plannedMinutes: periods * minutesPerPeriod,
+      week: weekCheck.week,
+      teachingDate: dateCheck.iso,
       description: aiResult
         ? aiResult.description
         : 'Tệp được lưu cục bộ trên thiết bị. Nội dung chưa được ứng dụng tự động phân tích.',
@@ -860,6 +1050,9 @@ export default function App() {
       setLessonOrigin(route.from);
       if (route.lessonId) {
         setActiveLessonId(route.lessonId);
+      }
+      if (route.listFilters) {
+        setListFilters(route.listFilters);
       }
       setDocumentError('');
     };
@@ -1046,22 +1239,35 @@ export default function App() {
   }
 
   function openEditLessonModal() {
+    const existingWeek = normalizeStoredWeek(activeLesson.week);
+    const existingDate = normalizeStoredDate(activeLesson.teachingDate);
     setEditLessonForm({
       title: activeLesson.title || '',
       subject: activeLesson.subject || '',
       grade: String(activeLesson.grade || ''),
       periods: String(getPeriodCount(activeLesson)),
       minutesPerPeriod: String(getMinutesPerPeriod(activeLesson) || 45),
+      week: existingWeek !== null ? String(existingWeek) : '',
+      teachingDateInput: existingDate ? formatIsoToDisplay(existingDate) : '',
       description: activeLesson.description || '',
       note: activeLesson.note || '',
     });
+    setEditLessonErrors({});
     setIsEditLessonModalOpen(true);
   }
 
   function submitEditLesson(event) {
     event.preventDefault();
     const trimmedTitle = editLessonForm.title.trim();
-    if (!trimmedTitle) return;
+    const weekCheck = validateWeekInput(editLessonForm.week);
+    const dateCheck = parseUserDateInput(editLessonForm.teachingDateInput);
+    const nextErrors = {};
+    if (!trimmedTitle) nextErrors.title = 'Vui lòng nhập tên giáo án.';
+    if (!weekCheck.ok) nextErrors.week = weekCheck.error;
+    if (!dateCheck.ok) nextErrors.teachingDate = dateCheck.error;
+    setEditLessonErrors(nextErrors);
+    if (Object.keys(nextErrors).length > 0) return;
+
     const periods = Math.max(1, Math.min(10, Number(editLessonForm.periods) || 1));
     const minutesPerPeriod = Math.max(
       1,
@@ -1076,6 +1282,8 @@ export default function App() {
       minutesPerPeriod,
       duration: periods * minutesPerPeriod,
       plannedMinutes: periods * minutesPerPeriod,
+      week: weekCheck.week,
+      teachingDate: dateCheck.iso,
       description: editLessonForm.description.trim(),
       note: editLessonForm.note.trim(),
     };
@@ -1126,8 +1334,9 @@ export default function App() {
     setDocumentError('');
     setActivePage('lessons');
     setLessonOrigin('lessons');
-    if (window.location.pathname !== '/') {
-      window.history.pushState(null, '', '/');
+    const targetUrl = buildLessonsListUrl(listFilters);
+    if (`${window.location.pathname}${window.location.search}` !== targetUrl) {
+      window.history.pushState(null, '', targetUrl);
     }
   }
 
@@ -1773,31 +1982,220 @@ export default function App() {
                     <p>Chọn một bài để xem học liệu và checklist chuẩn bị.</p>
                   </div>
                   <div className="sent-lessons-heading-actions">
+                    <button
+                      type="button"
+                      className="secondary-button school-year-setting-btn"
+                      onClick={() => {
+                        setSchoolYearInput(
+                          schoolYearStartDate ? formatIsoToDisplay(schoolYearStartDate) : '',
+                        );
+                        setSchoolYearError('');
+                        setIsSchoolYearModalOpen(true);
+                      }}
+                      title="Cài đặt ngày bắt đầu năm học để gợi ý tuần"
+                    >
+                      <Calendar size={15} />
+                      <span>
+                        {schoolYearStartDate
+                          ? `Năm học: ${formatIsoToDisplay(schoolYearStartDate)}`
+                          : 'Ngày bắt đầu năm học'}
+                      </span>
+                    </button>
                     <button type="button" className="primary-button" onClick={openNewLessonModal}>
                       <Upload size={15} /> Tải giáo án lên
                     </button>
-                    <span className="lesson-total">{allLessons.length} bài</span>
+                    <span className="lesson-total" aria-live="polite">{filteredLessons.length} bài</span>
                   </div>
                 </div>
-                <label className="lesson-search">
-                  <Search size={15} aria-hidden="true" />
-                  <input
-                    type="search"
-                    value={lessonSearchQuery}
-                    onChange={(event) => setLessonSearchQuery(event.target.value)}
-                    placeholder="Tìm theo tên giáo án"
-                    aria-label="Tìm theo tên giáo án"
-                  />
-                  {lessonSearchQuery && (
-                    <button
-                      type="button"
-                      onClick={() => setLessonSearchQuery('')}
-                      aria-label="Xóa nội dung tìm kiếm"
-                    >
-                      <X size={14} />
-                    </button>
-                  )}
-                </label>
+                {(() => {
+                  const hasActiveFilters =
+                    Boolean(lessonSearchQuery.trim()) ||
+                    listFilters.week !== 'all' ||
+                    Boolean(listFilters.dateFrom) ||
+                    Boolean(listFilters.dateTo) ||
+                    listFilters.dateMissing ||
+                    listFilters.sort !== 'newest';
+                  const todayIso = getTodayIsoLocal();
+                  const thisWeekRange = getWeekRangeMondayToSunday(todayIso);
+                  const nextWeekRange = getNextWeekRange(todayIso);
+                  const thisMonthRange = getThisMonthRange(todayIso);
+
+                  const toggleQuickChip = (chipKey, range) => {
+                    setListFilters((cur) => {
+                      if (cur.quickChip === chipKey) {
+                        return { ...cur, dateFrom: '', dateTo: '', dateMissing: false, quickChip: '' };
+                      }
+                      return {
+                        ...cur,
+                        dateFrom: range.from,
+                        dateTo: range.to,
+                        dateMissing: false,
+                        quickChip: chipKey,
+                      };
+                    });
+                  };
+
+                  const clearAllFilters = () => {
+                    setLessonSearchQuery('');
+                    setDateFilterError('');
+                    setListFilters({
+                      week: 'all',
+                      dateFrom: '',
+                      dateTo: '',
+                      dateMissing: false,
+                      sort: 'newest',
+                      quickChip: '',
+                    });
+                  };
+
+                  return (
+                    <div className="lesson-filters-wrap">
+                      <div className="lesson-filters-main-row">
+                        <label className="lesson-search">
+                          <Search size={15} aria-hidden="true" />
+                          <input
+                            type="search"
+                            value={lessonSearchQuery}
+                            onChange={(event) => setLessonSearchQuery(event.target.value)}
+                            placeholder="Tìm theo tên giáo án"
+                            aria-label="Tìm theo tên giáo án"
+                          />
+                          {lessonSearchQuery && (
+                            <button
+                              type="button"
+                              onClick={() => setLessonSearchQuery('')}
+                              aria-label="Xóa nội dung tìm kiếm"
+                            >
+                              <X size={14} />
+                            </button>
+                          )}
+                        </label>
+
+                        <select
+                          className="lesson-filter-select"
+                          aria-label="Lọc theo tuần"
+                          value={listFilters.week}
+                          onChange={(e) =>
+                            setListFilters((cur) => ({ ...cur, week: e.target.value }))
+                          }
+                        >
+                          <option value="all">Tất cả tuần</option>
+                          {availableWeekCounts.map(({ week, count }) => (
+                            <option key={week} value={String(week)}>
+                              Tuần {week} ({count})
+                            </option>
+                          ))}
+                          <option value="none">Chưa gán tuần</option>
+                        </select>
+
+                        <div className="lesson-date-range-group" role="group" aria-label="Lọc theo khoảng ngày">
+                          <DateInputVi
+                            label="Từ ngày"
+                            ariaLabel="Từ ngày"
+                            isoValue={listFilters.dateFrom}
+                            onInvalidError={setDateFilterError}
+                            onChangeIso={(nextIso) =>
+                              setListFilters((cur) => ({
+                                ...cur,
+                                dateFrom: nextIso,
+                                dateMissing: false,
+                                quickChip: '',
+                              }))
+                            }
+                          />
+                          <DateInputVi
+                            label="Đến ngày"
+                            ariaLabel="Đến ngày"
+                            isoValue={listFilters.dateTo}
+                            onInvalidError={setDateFilterError}
+                            onChangeIso={(nextIso) =>
+                              setListFilters((cur) => ({
+                                ...cur,
+                                dateTo: nextIso,
+                                dateMissing: false,
+                                quickChip: '',
+                              }))
+                            }
+                          />
+                        </div>
+
+                        <select
+                          className="lesson-filter-select"
+                          aria-label="Sắp xếp giáo án"
+                          value={listFilters.sort}
+                          onChange={(e) =>
+                            setListFilters((cur) => ({ ...cur, sort: e.target.value }))
+                          }
+                        >
+                          <option value="newest">Sắp xếp: Mới tải lên</option>
+                          <option value="teachingDate">Sắp xếp: Theo ngày dạy</option>
+                          <option value="week">Sắp xếp: Theo tuần</option>
+                        </select>
+                      </div>
+
+                      <div className="lesson-filter-chips-row">
+                        <button
+                          type="button"
+                          className={`filter-chip${listFilters.quickChip === 'today' ? ' active' : ''}`}
+                          onClick={() => toggleQuickChip('today', { from: todayIso, to: todayIso })}
+                        >
+                          Hôm nay
+                        </button>
+                        <button
+                          type="button"
+                          className={`filter-chip${listFilters.quickChip === 'thisWeek' ? ' active' : ''}`}
+                          onClick={() => toggleQuickChip('thisWeek', thisWeekRange)}
+                        >
+                          Tuần này
+                        </button>
+                        <button
+                          type="button"
+                          className={`filter-chip${listFilters.quickChip === 'nextWeek' ? ' active' : ''}`}
+                          onClick={() => toggleQuickChip('nextWeek', nextWeekRange)}
+                        >
+                          Tuần sau
+                        </button>
+                        <button
+                          type="button"
+                          className={`filter-chip${listFilters.quickChip === 'thisMonth' ? ' active' : ''}`}
+                          onClick={() => toggleQuickChip('thisMonth', thisMonthRange)}
+                        >
+                          Tháng này
+                        </button>
+                        <button
+                          type="button"
+                          className={`filter-chip${listFilters.dateMissing ? ' active' : ''}`}
+                          onClick={() =>
+                            setListFilters((cur) => ({
+                              ...cur,
+                              dateMissing: !cur.dateMissing,
+                              dateFrom: !cur.dateMissing ? '' : cur.dateFrom,
+                              dateTo: !cur.dateMissing ? '' : cur.dateTo,
+                              quickChip: '',
+                            }))
+                          }
+                        >
+                          Chưa có ngày dạy
+                        </button>
+                        {hasActiveFilters && (
+                          <button
+                            type="button"
+                            className="filter-clear-btn"
+                            onClick={clearAllFilters}
+                          >
+                            <X size={13} /> Xóa bộ lọc
+                          </button>
+                        )}
+                      </div>
+
+                      {(dateFilterError || dateRangeInvalid) && (
+                        <p className="field-error" role="alert">
+                          {dateFilterError || 'Ngày bắt đầu không được lớn hơn ngày kết thúc.'}
+                        </p>
+                      )}
+                    </div>
+                  );
+                })()}
                 {allLessons.length === 0 ? (
                   <div className="sent-lessons-empty">
                     <BookOpen size={25} />
@@ -1808,7 +2206,26 @@ export default function App() {
                     </button>
                   </div>
                 ) : filteredLessons.length === 0 ? (
-                  <p className="lesson-search-empty">Không tìm thấy giáo án phù hợp.</p>
+                  <div className="lesson-search-empty-box">
+                    <p className="lesson-search-empty">Không có giáo án nào khớp bộ lọc.</p>
+                    <button
+                      type="button"
+                      className="secondary-button"
+                      onClick={() => {
+                        setLessonSearchQuery('');
+                        setListFilters({
+                          week: 'all',
+                          dateFrom: '',
+                          dateTo: '',
+                          dateMissing: false,
+                          sort: 'newest',
+                          quickChip: '',
+                        });
+                      }}
+                    >
+                      Xóa bộ lọc
+                    </button>
+                  </div>
                 ) : (
                   <div className="sent-lesson-list">
                     {filteredLessons.map((lesson) => {
@@ -1836,10 +2253,11 @@ export default function App() {
                           >
                             <span className="sent-lesson-icon"><BookOpen size={19} /></span>
                             <span className="sent-lesson-copy">
-                              <span className="sent-lesson-subject">
-                                {lesson.subject || 'Chưa xác định'} &bull;{' '}
-                                {lesson.grade ? `Lớp ${lesson.grade}` : 'Chưa xác định lớp'}
-                              </span>
+                              <LessonMeta
+                                lesson={lesson}
+                                isIncomplete={lessonMaterials.length > 0 && completed < lessonMaterials.length}
+                                className="sent-lesson-subject"
+                              />
                               <strong title={lesson.title}>{lesson.title}</strong>
                               <span className="sent-lesson-meta">
                                 <span className="sent-lesson-meta-item"><Clock3 size={13} /> {formatLessonPeriodInfo(lesson)}</span>
@@ -1943,9 +2361,11 @@ export default function App() {
                       <p className="reviewer-note"><strong>Ghi chú cho người rà soát:</strong> {activeLesson.note}</p>
                     )}
                     <div className="lesson-facts">
-                      <span>{activeLesson.subject}</span>
-                      <i>·</i>
-                      <span>Lớp {activeLesson.grade}</span>
+                      <LessonMeta
+                        lesson={activeLesson}
+                        isIncomplete={totalCount > 0 && checkedCount < totalCount}
+                        showTeachingDatePrefix
+                      />
                       <i>·</i>
                       <span>{activeLesson.periods > 1
                         ? `${getPlannedMinutes(activeLesson)} phút · ${activeLesson.periods} tiết`
@@ -2351,6 +2771,46 @@ export default function App() {
 
               </div>
 
+              {fileScheduleSuggestion && (
+                <div className="file-schedule-suggestion">
+                  <span>
+                    Gợi ý từ tệp:
+                    {fileScheduleSuggestion.suggestedWeek !== null && ` Tuần ${fileScheduleSuggestion.suggestedWeek}`}
+                    {fileScheduleSuggestion.suggestedDate && ` · ${formatIsoToDisplay(fileScheduleSuggestion.suggestedDate)}`}
+                  </span>
+                  <button
+                    type="button"
+                    className="ai-inline-config-btn"
+                    onClick={() => {
+                      setNewLessonForm((cur) => ({
+                        ...cur,
+                        week:
+                          fileScheduleSuggestion.suggestedWeek !== null
+                            ? String(fileScheduleSuggestion.suggestedWeek)
+                            : cur.week,
+                        teachingDateInput: fileScheduleSuggestion.suggestedDate
+                          ? formatIsoToDisplay(fileScheduleSuggestion.suggestedDate)
+                          : cur.teachingDateInput,
+                      }));
+                      setFileScheduleSuggestion(null);
+                    }}
+                  >
+                    Áp dụng
+                  </button>
+                </div>
+              )}
+
+              <ScheduleFields
+                weekValue={newLessonForm.week}
+                teachingDateInput={newLessonForm.teachingDateInput}
+                weekError={newLessonErrors.week}
+                dateError={newLessonErrors.teachingDate}
+                schoolYearStartDate={schoolYearStartDate}
+                disabled={isSubmittingNewLesson}
+                onChangeWeek={(val) => updateNewLessonForm('week', val)}
+                onChangeTeachingDateInput={(val) => updateNewLessonForm('teachingDateInput', val)}
+              />
+
               <div className="form-field new-lesson-title-field">
                 <label className="form-label" htmlFor="new-lesson-title">Tên bài dạy <span>*</span></label>
                 <input
@@ -2544,6 +3004,22 @@ export default function App() {
                 </label>
               </div>
 
+              <ScheduleFields
+                weekValue={editLessonForm.week}
+                teachingDateInput={editLessonForm.teachingDateInput}
+                weekError={editLessonErrors.week}
+                dateError={editLessonErrors.teachingDate}
+                schoolYearStartDate={schoolYearStartDate}
+                onChangeWeek={(val) => {
+                  setEditLessonForm((cur) => ({ ...cur, week: val }));
+                  setEditLessonErrors((cur) => ({ ...cur, week: '' }));
+                }}
+                onChangeTeachingDateInput={(val) => {
+                  setEditLessonForm((cur) => ({ ...cur, teachingDateInput: val }));
+                  setEditLessonErrors((cur) => ({ ...cur, teachingDate: '' }));
+                }}
+              />
+
               <div className="form-grid-two">
                 <label className="form-field">
                   <span>Số tiết</span>
@@ -2612,6 +3088,86 @@ export default function App() {
                   <Check size={15} /> Lưu thay đổi
                 </button>
               </footer>
+            </form>
+          </section>
+        </div>
+      )}
+
+      {isSchoolYearModalOpen && (
+        <div
+          className="modal-backdrop"
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget) setIsSchoolYearModalOpen(false);
+          }}
+        >
+          <section
+            className="history-confirm-dialog"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="school-year-modal-title"
+          >
+            <h2 id="school-year-modal-title">Ngày bắt đầu năm học</h2>
+            <p>
+              Nhập ngày bắt đầu Tuần 1 của năm học (ví dụ <code>05/09/2026</code>) để hệ thống tự gợi ý tuần học khi bạn chọn ngày dạy. Để trống nếu không muốn dùng gợi ý.
+            </p>
+            <form
+              className="new-lesson-form"
+              onSubmit={(e) => {
+                e.preventDefault();
+                const parsed = parseUserDateInput(schoolYearInput);
+                if (!parsed.ok) {
+                  setSchoolYearError(parsed.error);
+                  return;
+                }
+                saveSchoolYearStartDate(parsed.iso);
+                setSchoolYearStartDate(parsed.iso);
+                setIsSchoolYearModalOpen(false);
+                showToast(
+                  parsed.iso
+                    ? `Đã lưu ngày bắt đầu năm học: ${formatIsoToDisplay(parsed.iso)}`
+                    : 'Đã xóa cài đặt ngày bắt đầu năm học',
+                );
+              }}
+            >
+              <label className="form-field">
+                <span>Ngày bắt đầu (dd/mm/yyyy)</span>
+                <input
+                  type="text"
+                  value={schoolYearInput}
+                  placeholder="05/09/2026"
+                  onChange={(e) => {
+                    setSchoolYearInput(e.target.value);
+                    setSchoolYearError('');
+                  }}
+                />
+                {schoolYearError && <span className="field-error" role="alert">{schoolYearError}</span>}
+              </label>
+              <div className="history-confirm-actions">
+                {schoolYearStartDate && (
+                  <button
+                    type="button"
+                    className="secondary-button"
+                    onClick={() => {
+                      saveSchoolYearStartDate(null);
+                      setSchoolYearStartDate(null);
+                      setIsSchoolYearModalOpen(false);
+                      showToast('Đã xóa cài đặt ngày bắt đầu năm học');
+                    }}
+                  >
+                    Xóa cài đặt
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className="secondary-button"
+                  onClick={() => setIsSchoolYearModalOpen(false)}
+                >
+                  Hủy
+                </button>
+                <button type="submit" className="primary-button">
+                  <Check size={15} /> Lưu
+                </button>
+              </div>
             </form>
           </section>
         </div>

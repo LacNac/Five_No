@@ -1,6 +1,6 @@
 export const ENV_GEMINI_API_KEY = (import.meta.env.VITE_GEMINI_API_KEY || '').trim();
 
-const MAX_EXTRACTED_CHARS = 12000;
+const MAX_EXTRACTED_CHARS = 40000;
 
 const SYSTEM_INSTRUCTION = `Tóm tắt nhanh giáo án trong <giao_an>...</giao_an> thành JSON ngắn gọn theo schema.
 Quy tắc:
@@ -86,33 +86,33 @@ function parseGeminiRawJson(rawText, plannedMinutes) {
 
   const outline = Array.isArray(parsed.outline)
     ? parsed.outline.map((sec, idx) => ({
-        id: `s${idx + 1}`,
-        title: String(sec.title || `Mục ${idx + 1}`),
-        status: sec.status === 'empty' ? 'empty' : 'present',
-        detail: String(sec.detail || ''),
-      }))
+      id: `s${idx + 1}`,
+      title: String(sec.title || `Mục ${idx + 1}`),
+      status: sec.status === 'empty' ? 'empty' : 'present',
+      detail: String(sec.detail || ''),
+    }))
     : [];
 
   const materials = Array.isArray(parsed.materials)
     ? parsed.materials.map((mat, idx) => ({
-        id: `ai-mat-${Date.now()}-${idx}`,
-        name: String(mat.name || `Học liệu ${idx + 1}`),
-        type: String(mat.type || 'Khác'),
-        owner: 'teacher',
-        available: Boolean(mat.available),
-        checked: false,
-        source: 'sample',
-      }))
+      id: `ai-mat-${Date.now()}-${idx}`,
+      name: String(mat.name || `Học liệu ${idx + 1}`),
+      type: String(mat.type || 'Khác'),
+      owner: 'teacher',
+      available: Boolean(mat.available),
+      checked: false,
+      source: 'sample',
+    }))
     : [];
 
   const activities = Array.isArray(parsed.activities)
     ? parsed.activities.map((act, idx) => ({
-        id: `ai-act-${idx + 1}`,
-        period: Math.max(1, Number(act.period) || 1),
-        name: String(act.name || `Hoạt động ${idx + 1}`),
-        minutes: Math.max(1, Math.round(Number(act.minutes) || 5)),
-        description: String(act.description || ''),
-      }))
+      id: `ai-act-${idx + 1}`,
+      period: Math.max(1, Number(act.period) || 1),
+      name: String(act.name || `Hoạt động ${idx + 1}`),
+      minutes: Math.max(1, Math.round(Number(act.minutes) || 5)),
+      description: String(act.description || ''),
+    }))
     : [];
 
   const totalEstimatedMinutes = activities.reduce((sum, act) => sum + act.minutes, 0);

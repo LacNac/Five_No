@@ -18,6 +18,8 @@ export type SampleLesson = {
   grade: number;
   periods: number;
   plannedMinutes: number;
+  week?: number | null;
+  teachingDate?: string | null;
   bookSeries?: string;
   documentUrl?: string;
   fileName?: string;
@@ -56,6 +58,8 @@ export const sampleLessons: SampleLesson[] = [
     grade: 8,
     periods: 1,
     plannedMinutes: 45,
+    week: 12,
+    teachingDate: "2026-12-08",
     documentUrl: "/samples/giao-an-vuot-gio.docx",
     fileName: "giao-an-vuot-gio.docx",
     fileSize: 11950,
@@ -98,6 +102,8 @@ export const sampleLessons: SampleLesson[] = [
     grade: 8,
     periods: 1,
     plannedMinutes: 45,
+    week: 13,
+    teachingDate: "2026-12-10",
     documentUrl: "/samples/giao-an-mau.docx",
     fileName: "giao-an-mau.docx",
     fileSize: 11875,
@@ -140,6 +146,8 @@ export const sampleLessons: SampleLesson[] = [
     grade: 12,
     periods: 4,
     plannedMinutes: 180,
+    week: 14,
+    teachingDate: "2026-12-15",
     bookSeries: "Kết nối tri thức với cuộc sống – Tập 1",
     documentUrl: "/samples/giao-an-toan-12.pdf",
     fileName: "ke-hoach-bai-day-on-thi-tot-nghiep-thpt-2027-mon-toan.pdf",

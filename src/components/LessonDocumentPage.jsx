@@ -8,6 +8,7 @@ import {
   Upload,
 } from 'lucide-react';
 import { getViewerComponent } from './documentViewers/viewerRegistry.jsx';
+import LessonMeta from './LessonMeta.jsx';
 
 const MAX_DOCUMENT_FILE_SIZE = 20 * 1024 * 1024; // 20 MB
 
@@ -144,10 +145,7 @@ export default function LessonDocumentPage({
     <div className="lesson-doc-page">
       <header className="page-heading doc-page-heading">
         <div className="page-title-wrap">
-          <span className="section-index">
-            {lesson.subject || 'Chưa xác định'} &bull;{' '}
-            {lesson.grade ? `Lớp ${lesson.grade}` : 'Chưa xác định lớp'}
-          </span>
+          <LessonMeta lesson={lesson} showTeachingDatePrefix className="section-index" />
           <h1>{lesson.title}</h1>
           <p className="doc-page-subtitle">
             {displayFileName} &bull; {displayFileSize} &bull; Tải lên: {displayUploadedAt}
