@@ -32,6 +32,7 @@ import LessonHistoryPage from './components/LessonHistoryPage.jsx';
 import LessonMeta from './components/LessonMeta.jsx';
 import ScheduleFields from './components/ScheduleFields.jsx';
 import DateInputVi from './components/DateInputVi.jsx';
+import NdaConfirmModal from './components/NdaConfirmModal.jsx';
 import { matchesAllKeywords } from './utils/text.js';
 import { openMaterialInNewTab } from './utils/openMaterialTab.js';
 import { extractTextFromLessonFile } from './utils/extractDocumentText.js';
@@ -52,6 +53,7 @@ import {
   validateWeekInput,
 } from './utils/lessonSchedule.js';
 import { analyzeLessonWithGemini } from './services/geminiClient.js';
+import { submitLessonWithNda } from './services/lessonSubmitClient.js';
 import {
   getActivityLogs,
   getLessonVersions,
@@ -605,6 +607,8 @@ export default function App() {
   const [isUploading, setIsUploading] = useState(false);
   const [uploadTargetLessonId, setUploadTargetLessonId] = useState(null);
   const [isNewLessonModalOpen, setIsNewLessonModalOpen] = useState(false);
+  const [isNdaModalOpen, setIsNdaModalOpen] = useState(false);
+  const [ndaSubmitError, setNdaSubmitError] = useState('');
   const [isEditLessonModalOpen, setIsEditLessonModalOpen] = useState(false);
   const [editLessonForm, setEditLessonForm] = useState({
     title: '',
@@ -808,13 +812,13 @@ export default function App() {
   useEffect(() => {
     if (!isNewLessonModalOpen) return undefined;
     function closeOnEscape(event) {
-      if (event.key === 'Escape' && !isSubmittingNewLesson) {
+      if (event.key === 'Escape' && !isSubmittingNewLesson && !isNdaModalOpen) {
         setIsNewLessonModalOpen(false);
       }
     }
     window.addEventListener('keydown', closeOnEscape);
     return () => window.removeEventListener('keydown', closeOnEscape);
-  }, [isNewLessonModalOpen, isSubmittingNewLesson]);
+  }, [isNewLessonModalOpen, isSubmittingNewLesson, isNdaModalOpen]);
 
   useEffect(
     () => () => {
@@ -852,6 +856,8 @@ export default function App() {
     setNewLessonErrors({});
     setNewLessonSubmitError('');
     setFileScheduleSuggestion(null);
+    setIsNdaModalOpen(false);
+    setNdaSubmitError('');
     setIsNewLessonModalOpen(true);
   }
 
@@ -922,11 +928,17 @@ export default function App() {
     toastTimeoutRef.current = window.setTimeout(() => setToastMessage(''), duration);
   }
 
-  async function submitNewLesson(event) {
+  function submitNewLesson(event) {
     event.preventDefault();
     const errors = validateNewLessonForm(newLessonForm, newLessonFile);
     setNewLessonErrors(errors);
     if (Object.keys(errors).length) return;
+    setNdaSubmitError('');
+    setIsNdaModalOpen(true);
+  }
+
+  async function confirmSubmitNewLessonWithNda({ ndaAccepted, ndaVersion }) {
+    if (isSubmittingNewLesson) return;
 
     const lessonId = `uploaded-lesson-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
     const fileId = `lesson-file-${lessonId}`;
@@ -936,9 +948,35 @@ export default function App() {
     const dateCheck = parseUserDateInput(newLessonForm.teachingDateInput);
 
     setIsSubmittingNewLesson(true);
-    setIsAnalyzingAi(true);
+    setNdaSubmitError('');
     setNewLessonSubmitError('');
 
+    let ndaConsent;
+    try {
+      const submitRes = await submitLessonWithNda({
+        ndaAccepted,
+        ndaVersion,
+        lessonMeta: {
+          subject: newLessonForm.subject,
+          grade: newLessonForm.grade,
+          title: newLessonForm.title.trim(),
+          periods,
+          minutesPerPeriod,
+          week: weekCheck.week,
+          teachingDate: dateCheck.iso,
+          note: newLessonForm.note.trim(),
+        },
+      });
+      ndaConsent = submitRes?.ndaConsent;
+    } catch (ndaError) {
+      setNdaSubmitError(
+        ndaError?.message || 'Không thể xác nhận cam kết bảo mật. Vui lòng thử lại.',
+      );
+      setIsSubmittingNewLesson(false);
+      return;
+    }
+
+    setIsAnalyzingAi(true);
     let aiResult = null;
     try {
       const extractedText = await extractTextFromLessonFile(newLessonFile);
@@ -979,6 +1017,7 @@ export default function App() {
       materials: aiResult ? aiResult.materials : [],
       timeEstimate: aiResult ? aiResult.timeEstimate : undefined,
       analyzedByAi: Boolean(aiResult),
+      ndaConsent,
       note: newLessonForm.note.trim(),
       fileId,
       fileName: newLessonFile.name,
@@ -1028,6 +1067,7 @@ export default function App() {
         `Đã tạo giáo án "${uploadedLesson.title}"`,
         'CREATE',
       );
+      setIsNdaModalOpen(false);
       setIsNewLessonModalOpen(false);
       showToast(
         aiResult
@@ -1036,7 +1076,7 @@ export default function App() {
       );
     } catch (error) {
       console.error('Không thể lưu giáo án đã tải lên:', error);
-      setNewLessonSubmitError('Không thể lưu giáo án trên thiết bị. Vui lòng kiểm tra dung lượng hoặc cài đặt trình duyệt.');
+      setNdaSubmitError('Không thể lưu giáo án trên thiết bị. Vui lòng kiểm tra dung lượng hoặc cài đặt trình duyệt.');
     } finally {
       setIsSubmittingNewLesson(false);
       setIsAnalyzingAi(false);
@@ -2913,20 +2953,28 @@ export default function App() {
                 <button
                   type="submit"
                   className="primary-button"
-                  disabled={!canSubmitNewLesson || isSubmittingNewLesson}
+                  disabled={isSubmittingNewLesson}
                 >
                   <Upload size={15} />
-                  {isAnalyzingAi
-                    ? 'Đang phân tích bằng AI...'
-                    : isSubmittingNewLesson
-                      ? 'Đang lưu...'
-                      : 'Gửi rà soát'}
+                  Gửi rà soát
                 </button>
               </footer>
             </form>
           </section>
         </div>
       )}
+
+      <NdaConfirmModal
+        open={isNdaModalOpen}
+        isSubmitting={isSubmittingNewLesson}
+        errorMessage={ndaSubmitError}
+        onCancel={() => {
+          if (isSubmittingNewLesson) return;
+          setIsNdaModalOpen(false);
+          setNdaSubmitError('');
+        }}
+        onConfirm={confirmSubmitNewLessonWithNda}
+      />
 
       {isEditLessonModalOpen && (
         <div
