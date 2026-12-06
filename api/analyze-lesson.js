@@ -26,7 +26,7 @@ Quy tắc:
 - Viết cực kỳ súc tích để phản hồi nhanh:
   + description: 1-2 câu ngắn về mục tiêu bài học.
   + outline: tối đa 6 mục chính, detail <= 15 từ.
-  + materials: tối đa 10 học liệu/thiết bị chính, tên ngắn gọn.
+  + materials: tối đa 10 học liệu/thiết bị chính, tên ngắn gọn. Đặt available = true CHỈ KHI nội dung/câu hỏi/ngữ liệu hoặc đường dẫn của học liệu đó đã có trực tiếp bên trong <giao_an>; đặt available = false nếu giáo án chỉ liệt kê tên thiết bị/học liệu cần chuẩn bị (như máy chiếu, bảng phụ, phiếu...) mà không có nội dung đi kèm.
   + activities: liệt kê hoạt động theo tiết kèm số phút, description <= 15 từ.
   + timeNote: 1 câu ngắn đối chiếu tổng phút với thời lượng dự kiến.
 - Không khẳng định tuân thủ chương trình hay thay thế đánh giá của giáo viên.
