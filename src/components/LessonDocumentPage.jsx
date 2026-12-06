@@ -163,15 +163,7 @@ export default function LessonDocumentPage({
               <span>Tải xuống</span>
             </a>
           )}
-          <button
-            type="button"
-            className="secondary-button doc-toolbar-btn"
-            onClick={() => replaceInputRef.current?.click()}
-            disabled={isReplacing}
-          >
-            <RefreshCw size={15} />
-            <span>{isReplacing ? 'Đang thay tệp...' : 'Thay tệp khác'}</span>
-          </button>
+
           <a
             href={`/lessons/${encodeURIComponent(lesson.id)}/readiness?from=${origin}`}
             className="primary-button doc-toolbar-btn"
