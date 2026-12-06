@@ -72,6 +72,69 @@ function buildDocxSrcDoc(styleHtml, bodyHtml, isMammoth) {
     .mammoth-page table, .docx-wrapper table { border-collapse: collapse; max-width: 100% !important; }
     .mammoth-page td, .mammoth-page th { border: 1px solid #d1d5db; padding: 6px 8px; }
     .mammoth-page img, .docx-wrapper img { max-width: 100% !important; height: auto !important; }
+    @media (max-width: 640px) {
+      .doc-stage {
+        padding: 6px !important;
+      }
+      .docx-wrapper > section.docx {
+        width: 100% !important;
+        min-width: 0 !important;
+        min-height: auto !important;
+        padding: 14px 10px !important;
+        margin: 0 !important;
+      }
+      .mammoth-page {
+        padding: 14px 12px !important;
+        font-size: 12.5px !important;
+        line-height: 1.5 !important;
+      }
+      .docx-wrapper p,
+      .docx-wrapper span,
+      .docx-wrapper li {
+        max-width: 100% !important;
+        font-size: 12.5px !important;
+        line-height: 1.45 !important;
+        overflow-wrap: anywhere !important;
+      }
+      .docx-wrapper section.docx > p:first-child span,
+      .docx-wrapper h1,
+      .docx-wrapper h1 span,
+      .mammoth-page h1 {
+        font-size: 15px !important;
+        line-height: 1.35 !important;
+      }
+      .docx-wrapper section.docx > p:nth-child(2) span,
+      .docx-wrapper h2,
+      .docx-wrapper h2 span,
+      .mammoth-page h2 {
+        font-size: 13.5px !important;
+        line-height: 1.35 !important;
+      }
+      .docx-wrapper table,
+      .mammoth-page table {
+        width: 100% !important;
+        table-layout: fixed !important;
+      }
+      .docx-wrapper td,
+      .docx-wrapper th,
+      .mammoth-page td,
+      .mammoth-page th {
+        width: auto !important;
+        min-width: 0 !important;
+        padding: 5px 6px !important;
+        font-size: 12px !important;
+        line-height: 1.4 !important;
+        word-break: break-word !important;
+        overflow-wrap: anywhere !important;
+      }
+      .docx-wrapper td span,
+      .docx-wrapper td p,
+      .docx-wrapper th span,
+      .docx-wrapper th p {
+        font-size: 12px !important;
+        line-height: 1.4 !important;
+      }
+    }
   </style>
 </head>
 <body>
